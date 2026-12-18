@@ -29,7 +29,9 @@ set(LVGL_LIBRARY_DIR "" CACHE PATH "LVGL Pro versioned libs directory")
 # Applies to custom object libraries and generated component libraries too.
 add_compile_options("-sUSE_SDL=2")
 add_compile_options("-ffile-prefix-map=${UI_DIR}=ui" "-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=lvgl-go-runtime")
-add_compile_definitions(LV_LVGL_H_INCLUDE_SIMPLE LV_SIM_BUILD LV_USE_XML=0)
+# LVGL_GO_PREVIEW lets project code tell this preview apart, as LV_EDITOR_PREVIEW
+# does for LVGL Pro's.
+add_compile_definitions(LV_LVGL_H_INCLUDE_SIMPLE LV_SIM_BUILD LV_USE_XML=0 LVGL_GO_PREVIEW=1)
 if(LVGL_SOURCE_DIR)
   add_compile_options("-ffile-prefix-map=${LVGL_SOURCE_DIR}=lvgl")
   message(STATUS "Using local LVGL sources: ${LVGL_SOURCE_DIR}")
@@ -73,6 +75,10 @@ elseif(LVGL_LIBRARY_DIR)
   if(EXISTS "${LVGL_LIBRARY_DIR}/include/lvgl_private/lvgl_private.h")
     list(APPEND lvgl_include_dirs "${LVGL_LIBRARY_DIR}/include/lvgl_private")
   endif()
+  # Public LVGL builds configured like LVGL Pro's name this header but do not ship it.
+  if(NOT EXISTS "${LVGL_LIBRARY_DIR}/include/lvrt/assert_handler.h")
+    list(APPEND lvgl_include_dirs "${CMAKE_CURRENT_SOURCE_DIR}/include")
+  endif()
   include_directories(${lvgl_include_dirs})
   set(LVGL_GO_PREBUILT ON)
   add_library(lvgl STATIC IMPORTED GLOBAL)
@@ -85,6 +91,17 @@ elseif(LVGL_LIBRARY_DIR)
       IMPORTED_LOCATION "${LVGL_LIBRARY_DIR}/lib/liblvgl_thorvg.a")
     target_link_libraries(lvgl INTERFACE lvgl_thorvg)
   endif()
+  # An LVGL built with the glTF (3D) widget comes with the glTF loader and the
+  # image codec it uses, as LVGL Pro links them. Unused archives add nothing.
+  foreach(gltf_dependency fastgltf webp sharpyuv)
+    if(EXISTS "${LVGL_LIBRARY_DIR}/lib/lib${gltf_dependency}.a")
+      add_library(lvgl_go_${gltf_dependency} STATIC IMPORTED GLOBAL)
+      set_target_properties(lvgl_go_${gltf_dependency} PROPERTIES
+        IMPORTED_LOCATION "${LVGL_LIBRARY_DIR}/lib/lib${gltf_dependency}.a")
+      target_link_libraries(lvgl INTERFACE lvgl_go_${gltf_dependency})
+      set(LVGL_GO_GLTF ON)
+    endif()
+  endforeach()
 else()
   message(FATAL_ERROR "Matching LVGL Pro WebAssembly library not found. Open this project in LVGL Pro to install its versioned resources, or set runtime.lvglLibraryDir / runtime.lvglSourceDir.")
 endif()
@@ -159,6 +176,11 @@ target_link_options(index PRIVATE
   "-sUSE_SDL=2" "-sALLOW_MEMORY_GROWTH=1" "-sINITIAL_MEMORY=67108864"
   "-sENVIRONMENT=web" "--shell-file" "${CMAKE_CURRENT_SOURCE_DIR}/shell.html")
 set_property(TARGET index APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shell.html")
+if(LVGL_GO_GLTF)
+  # glTF draws with OpenGL ES 3, which is WebGL 2. WebGL 1 stays available for
+  # presenting, so UIs without 3D run where they did before.
+  target_link_options(index PRIVATE "-sMAX_WEBGL_VERSION=2" "-sGL_ENABLE_GET_PROC_ADDRESS=1")
+endif()
 if(UI_ASSETS_DIR)
   target_link_options(index PRIVATE "--preload-file" "${UI_ASSETS_DIR}@/assets")
 endif()

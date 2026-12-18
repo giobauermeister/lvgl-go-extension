@@ -6,6 +6,21 @@
 #include "display.h"
 #include "memory.h"
 
+#if LV_USE_GLTF
+/* A weak reference does not link the widget in: the address is set only when
+ * the UI itself uses glTF. */
+#pragma weak lv_gltf_create
+#endif
+
+static bool uses_3d(void)
+{
+#if LV_USE_GLTF
+    return lv_gltf_create != NULL;
+#else
+    return false;
+#endif
+}
+
 static void frame(void)
 {
     lv_timer_handler();
@@ -16,8 +31,11 @@ int main(void)
 {
     /* Pro's precompiled SDL driver requests software rendering. Prefer WebGL
      * for presenting its framebuffer, avoiding another full CPU alpha blend.
-     * SDL tries its normal renderer selection if this backend is unavailable. */
-    SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengles2");
+     * SDL tries its normal renderer selection if this backend is unavailable.
+     * A UI with 3D widgets renders them in a WebGL context of its own, which
+     * SDL's GL renderer would not know to switch away from: keep SDL on its
+     * software renderer then, as in LVGL Pro's preview. */
+    if(!uses_3d()) SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengles2");
     lv_init();
     lv_display_t * display = lv_sdl_window_create(UI_WIDTH, UI_HEIGHT);
     if(!display) return 1;

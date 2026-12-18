@@ -53,6 +53,14 @@ For a custom LVGL source build:
 
 Managed builds run `cmake -G Ninja` with the Emscripten CMake toolchain file, as LVGL Pro does, rather than `emcmake`. The VS Code setting `lvglGo.emsdkPath` selects the emsdk folder (the one containing `upstream/emscripten`). Leave it empty to use the emsdk LVGL Pro installs, then `$EMSDK`, then `emcc` on `PATH`. The session output names the Emscripten in use.
 
+## 3D (glTF) widgets
+
+LVGL Pro's stock libraries are built without the glTF widget. A UI with 3D widgets needs an LVGL built with `LV_USE_GLTF`, `LV_USE_OPENGLES` and `LV_USE_3DTEXTURE`, together with its `libfastgltf.a`, `libwebp.a` and `libsharpyuv.a` in the same `lib` folder. That can be patched LVGL Pro resources, or a public LVGL build named by `runtime.lvglLibraryDir`. LVGL Go then links those libraries and enables WebGL 2. Other UIs are unaffected: unused libraries add nothing, and WebGL 1 stays available.
+
+LVGL's software renderer cannot draw 3D, so the project draws its 3D widgets itself: it creates a WebGL 2 context on a canvas of its own and adds a draw unit for `LV_DRAW_TASK_TYPE_3D` tasks. LVGL Go defines `LVGL_GO_PREVIEW` for project code, as LVGL Pro's preview defines `LV_EDITOR_PREVIEW`, so that code can be enabled in both previews. When the UI uses the glTF widget, SDL presents the display through its software renderer, as in LVGL Pro's preview, so it never draws into the project's context.
+
+The preview's file system has no project folders: embed models and environment images in the build and write them to the file system at startup.
+
 ## Custom build commands (advanced)
 
 To use your own browser build, set `build` to an array of commands and `outputDir` to the resulting bundle directory. Each command has a `command`, an `args` array, and optional `cwd` and `env` properties.
