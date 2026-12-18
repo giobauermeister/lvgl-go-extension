@@ -14,7 +14,7 @@ npm run package
 
 Release workflow tests also use Bash and jq.
 
-In VS Code, press F5 to launch an Extension Development Host, then open an LVGL Pro project there. Building UI previews also requires the Emscripten SDK and CMake listed in the README.
+In VS Code, press F5 to launch an Extension Development Host, then open an LVGL Pro project there. Building UI previews also requires the Emscripten SDK, CMake and Ninja listed in the README.
 
 The runtime prefers SDL’s `opengles2` renderer (WebGL) to present the LVGL framebuffer. LVGL still draws the UI in software, but WebGL avoids an additional full-frame CPU alpha blend during presentation. SDL falls back to its normal renderer selection if WebGL is unavailable. Animated, high-resolution projects can still spend substantial time generating and drawing frames on the browser’s main thread.
 

@@ -42,7 +42,8 @@ test('an open exported project builds without config, sim or web and refreshes i
   config.runtime.lvglLibraryDir = await libraryFixture(path.join(tmp, 'resources'));
   assert(config.managedBuild);
   assert.deepEqual(config.tunnel, { command: undefined });
-  assert.equal(config.build[0].args[2], '/extension/runtime');
+  assert.equal(config.build[0].command, 'cmake');
+  assert.equal(config.build[0].args[1], '/extension/runtime');
   assert.equal(path.dirname(path.dirname(config.outputDir)), path.join(cache, 'build'));
   assert(config.build[0].args.includes(path.dirname(config.outputDir)));
   await prepareManagedBuild(config);
@@ -59,6 +60,17 @@ test('an open exported project builds without config, sim or web and refreshes i
   await prepareManagedBuild(config);
   assert.equal(config.build[0].args.filter(arg => arg.startsWith('-DUI_WIDTH=')).length, 1);
   assert(config.build[0].args.includes('-DUI_WIDTH=640'));
+  // A found Emscripten adds its generator and toolchain file once, replacing a stale emcmake cache.
+  const buildDir = path.dirname(config.outputDir);
+  await writeFile(path.join(buildDir, 'CMakeCache.txt'), 'CMAKE_GENERATOR:INTERNAL=Unix Makefiles\n');
+  const logs = [];
+  config.toolchain = { generator: 'Ninja', toolchainFile: path.join(tmp, 'emsdk', 'Emscripten.cmake'), env: {} };
+  await prepareManagedBuild(config, line => logs.push(line));
+  await prepareManagedBuild(config, line => logs.push(line));
+  assert.equal(logs.length, 1);
+  assert.equal(config.build[0].args.filter(arg => arg.startsWith('-G')).join(), '-GNinja');
+  assert.deepEqual(config.build[0].args.filter(arg => arg.startsWith('-DCMAKE_TOOLCHAIN_FILE=')), ['-DCMAKE_TOOLCHAIN_FILE=' + config.toolchain.toolchainFile.replace(/\\/g, '/')]);
+  delete config.toolchain;
   assert.equal(await readFile(path.join(project, 'example_gen.c'), 'utf8'), inputBefore);
   // A version change in XML must replace cached flags and pick the matching library.
   await writeFile(path.join(project, 'project.xml'), '<project name="example" lvgl_version="v9.6.0"><display width="640" height="360"/></project>');
@@ -214,7 +226,7 @@ test('extension updates use independent CMake caches while one installation reus
   assert.equal(newConfig.outputDir, repeatedConfig.outputDir);
   for (const config of [oldConfig, newConfig, repeatedConfig]) {
     const configure = config.build[0].args;
-    await run('cmake', configure.slice(1));
+    await run('cmake', configure);
     const buildDir = configure[configure.indexOf('-B') + 1];
     const sourceDir = configure[configure.indexOf('-S') + 1];
     assert.equal(config.outputDir, path.join(buildDir, 'bin'));

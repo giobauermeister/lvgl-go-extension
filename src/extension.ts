@@ -8,6 +8,8 @@ import { readConfig, shouldWatch, type Config } from './config';
 import { PreviewServer } from './server';
 import { exists, inspectProject, nearestProject, prepareManagedBuild } from './project';
 import { ensureCloudflared, InternetTunnel } from './tunnel';
+import { TunnelNotPublishedError } from './tunnel-readiness';
+import { findToolchain, installCommand, ToolchainError, type Toolchain } from './toolchain';
 import { exportHtml } from './export';
 import { localAddresses } from './network';
 
@@ -66,10 +68,13 @@ export function activate(context: vscode.ExtensionContext): void {
       const storage = path.join(context.globalStorageUri.fsPath, 'projects', projectKey);
       const config = await readConfig(project, context.extensionPath, storage);
       if (!await selectStartingScreen(config, context)) { dashboard.update({ status: 'Stopped', message: 'No starting screen selected.' }); return; }
+      config.toolchain = await resolveToolchain(config.managedBuild);
+      if (config.managedBuild && !config.toolchain) { dashboard.update({ status: 'Stopped', message: 'The build tools are not set up yet.' }); return; }
       await mkdir(storage, { recursive: true });
       output.show(true);
       output.appendLine(`Project: ${config.projectDir}`);
       output.appendLine(config.managedBuild ? 'Building exported C with the extension runtime.' : 'Using custom build commands from lvgl-go.json.');
+      if (config.toolchain) output.appendLine(`Emscripten: ${config.toolchain.emsdk ?? config.toolchain.emscripten} (${config.toolchain.source}), CMake generator ${config.toolchain.generator}.`);
       const shell = await readFile(path.join(context.extensionPath, 'media', 'preview.html'), 'utf8');
       let address = '127.0.0.1';
       if (localNetwork) {
@@ -103,7 +108,7 @@ export function activate(context: vscode.ExtensionContext): void {
         activeServer.setState(state, message);
         dashboard.update({ status: state === 'building' ? 'Building…' : state === 'error' ? 'Build failed' : state === 'ready' ? 'Ready' : 'Waiting for build', canExport: !!activeServer.state.revision, message: message ?? '' });
         status.text = state === 'building' ? '$(sync~spin) LVGL Go' : state === 'error' ? '$(error) LVGL Go' : '$(device-mobile) LVGL Go';
-      }, () => activeServer.publish(config.outputDir), () => prepareManagedBuild(config));
+      }, () => activeServer.publish(config.outputDir), () => prepareManagedBuild(config, line => output.appendLine(line)));
       watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(config.projectDir), '**/*'));
       const activeBuilder = builder;
       const changed = (uri: vscode.Uri) => {
@@ -130,6 +135,17 @@ export function activate(context: vscode.ExtensionContext): void {
       await server?.stop();
       session = undefined;
       dashboard.update({ active: false, connected: false, url: '', status: 'Start failed', message: String(error) });
+      if (error instanceof TunnelNotPublishedError && !localNetwork) {
+        output.appendLine(String(error));
+        void vscode.window.showErrorMessage(`LVGL Go: ${error.message}`, 'Use Local Network').then(async choice => {
+          if (choice !== 'Use Local Network' || session || busy) return;
+          localNetwork = true;
+          dashboard.update({ localNetwork });
+          await context.globalState.update('localNetwork', true);
+          await vscode.commands.executeCommand('lvglGo.start', uri);
+        });
+        return;
+      }
       throw error;
     } finally { busy = false; dashboard.update({ busy: false }); }
   });
@@ -155,6 +171,39 @@ export function activate(context: vscode.ExtensionContext): void {
     const active = requireSession();
     if (await selectStartingScreen(active.config, context, true)) active.builder.request(true);
   });
+}
+
+const SETUP_GUIDE = 'https://github.com/giobauermeister/lvgl-go-extension#requirements';
+
+/**
+ * Find Emscripten, CMake and a build tool. Managed builds need them: offer to
+ * pick an emsdk folder or copy an install command, and return undefined if
+ * they are still missing. Custom build commands only get the toolchain's PATH.
+ */
+async function resolveToolchain(required: boolean): Promise<Toolchain | undefined> {
+  for (;;) {
+    const explicit = vscode.workspace.getConfiguration('lvglGo').get<string>('emsdkPath')?.trim() || undefined;
+    try { return await findToolchain({ explicit }); }
+    catch (error) {
+      if (!(error instanceof ToolchainError)) throw error;
+      output.appendLine(error.message);
+      if (!required) return undefined;
+      const actions = error.kind === 'emsdk' ? ['Choose emsdk Folder…', 'Setup Guide'] : ['Copy Install Command', 'Setup Guide'];
+      const choice = await vscode.window.showErrorMessage(`LVGL Go: ${error.message}`, ...actions);
+      if (choice === 'Setup Guide') { void vscode.env.openExternal(vscode.Uri.parse(SETUP_GUIDE)); return undefined; }
+      if (choice === 'Copy Install Command') {
+        const command = installCommand(error.missing);
+        await vscode.env.clipboard.writeText(command);
+        output.appendLine('Install command copied: ' + command);
+        void vscode.window.showInformationMessage(`LVGL Go: Copied "${command}". Run it in a terminal, restart the editor, then start the session again.`);
+        return undefined;
+      }
+      if (choice !== 'Choose emsdk Folder…') return undefined;
+      const folder = await vscode.window.showOpenDialog({ title: 'LVGL Go: Choose the emsdk folder', canSelectFolders: true, canSelectFiles: false, canSelectMany: false, openLabel: 'Use this emsdk' });
+      if (!folder) return undefined;
+      await vscode.workspace.getConfiguration('lvglGo').update('emsdkPath', folder[0].fsPath, vscode.ConfigurationTarget.Global);
+    }
+  }
 }
 
 async function selectStartingScreen(config: Config, context: vscode.ExtensionContext, force = false): Promise<boolean> {

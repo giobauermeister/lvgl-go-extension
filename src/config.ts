@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
+import type { Toolchain } from './toolchain';
 
 export interface Command {
   command: string;
@@ -21,6 +22,8 @@ export interface Config {
   debounceMs: number;
   appUrl: string;
   tunnel: { command?: string };
+  /** Emscripten found for this session; managed builds require it. */
+  toolchain?: Toolchain;
 }
 
 export function expand(value: string, variables: Record<string, string>): string {
@@ -54,12 +57,13 @@ export async function readConfig(workspaceFolder: string, extensionDir: string, 
   for (const key of ['lvglLibraryDir', 'lvglSourceDir', 'defaults', 'assetsDir']) {
     if (runtime[key] !== undefined) runtime[key] = resolve(runtime[key]);
   }
-  const configureArgs = ['cmake', '-S', '${extensionDir}/runtime', '-B', '${buildDir}', '-DUI_DIR=${projectDir}', '-DCMAKE_BUILD_TYPE=Release'];
+  // The generator and Emscripten toolchain file are added per build, once found.
+  const configureArgs = ['-S', '${extensionDir}/runtime', '-B', '${buildDir}', '-DUI_DIR=${projectDir}', '-DCMAKE_BUILD_TYPE=Release'];
   for (const [option, key] of Object.entries({ lvglLibraryDir: 'LVGL_LIBRARY_DIR', lvglSourceDir: 'LVGL_SOURCE_DIR', defaults: 'LVGL_GO_DEFAULTS', initialScreen: 'UI_INITIAL_SCREEN', width: 'UI_WIDTH', height: 'UI_HEIGHT', assetsDir: 'UI_ASSETS_DIR', assetPath: 'UI_ASSET_PATH' })) {
     if (runtime[option] !== undefined) configureArgs.push(`-D${key}=${runtime[option]}`);
   }
   raw.build ??= [
-    { command: 'emcmake', args: configureArgs },
+    { command: 'cmake', args: configureArgs },
     { command: 'cmake', args: ['--build', '${buildDir}', '--parallel', String(Math.min(8, os.availableParallelism()))] }
   ];
   if (!Array.isArray(raw.build) || !raw.build.length) throw new Error('build must contain at least one command.');

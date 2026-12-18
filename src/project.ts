@@ -4,6 +4,7 @@ import type { Config } from './config';
 import { resolveLvglLibrary } from './lvgl';
 import { validateAssets } from './assets';
 import { prepareOverlays } from './overlays';
+import { resetStaleBuild } from './toolchain';
 
 export async function exists(file: string): Promise<boolean> {
   return access(file).then(() => true, () => false);
@@ -97,7 +98,7 @@ async function writeScreenRegistry(project: ProjectInfo, file: string): Promise<
   if (await readFile(file, 'utf8').catch(() => '') !== content) await writeFile(file, content);
 }
 
-export async function prepareManagedBuild(config: Config): Promise<void> {
+export async function prepareManagedBuild(config: Config, log: (line: string) => void = () => {}): Promise<void> {
   if (!config.managedBuild) return;
   if (config.runtime.assetsDir) await validateAssets(config.runtime.assetsDir);
   const project = await inspectProject(config.projectDir);
@@ -121,10 +122,17 @@ export async function prepareManagedBuild(config: Config): Promise<void> {
   }
   if (values.UI_INITIAL_SCREEN && !/^[A-Za-z_]\w*$/.test(values.UI_INITIAL_SCREEN)) throw new Error('runtime.initialScreen must be a generated screen variable name.');
   const configure = config.build[0].args;
-  const registry = path.join(configure[configure.indexOf('-B') + 1], 'lvgl_go_screens.h');
+  const buildDir = configure[configure.indexOf('-B') + 1];
+  if (config.toolchain && await resetStaleBuild(buildDir, config.toolchain)) {
+    log('Rebuilding from scratch: the build folder was configured with another generator or Emscripten.');
+  }
+  if (config.toolchain) {
+    values.CMAKE_TOOLCHAIN_FILE = config.toolchain.toolchainFile.replace(/\\/g, '/');
+  }
+  const registry = path.join(buildDir, 'lvgl_go_screens.h');
   await writeScreenRegistry(project, registry);
   values.UI_SCREEN_REGISTRY = registry.replace(/\\/g, '/');
-  const args = config.build[0].args.filter(arg => !Object.keys(values).some(key => arg.startsWith(`-D${key}=`)));
-  config.build[0].args = [...args, ...Object.entries(values).map(([key, value]) => `-D${key}=${value}`)];
+  const args = config.build[0].args.filter(arg => !arg.startsWith('-G') && !Object.keys(values).some(key => arg.startsWith(`-D${key}=`)));
+  config.build[0].args = [...args, ...(config.toolchain ? ['-G' + config.toolchain.generator] : []), ...Object.entries(values).map(([key, value]) => `-D${key}=${value}`)];
   await prepareOverlays(config.projectDir, config.outputDir, config.entry, { width: Number(values.UI_WIDTH), height: Number(values.UI_HEIGHT) });
 }

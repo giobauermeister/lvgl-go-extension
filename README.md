@@ -20,8 +20,13 @@ An LVGL Pro Editor extension that allows previewing an LVGL Pro UI on a phone or
 ## Requirements
 
 - LVGL Pro with the matching LVGL resources installed, or VS Code 1.95+ with an LVGL Pro project.
-- Emscripten SDK available to the editor (`emcmake` and `emcc` on PATH).
-- CMake 3.20+.
+- Emscripten: LVGL Go uses the Emscripten SDK that LVGL Pro installs for its own preview (in the `lvgl-editor/emsdk` folder of LVGL Pro's settings directory). Build the project once in LVGL Pro to install it. Otherwise LVGL Go uses `$EMSDK`, then `emcc` on `PATH`; the `lvglGo.emsdkPath` setting chooses a folder explicitly.
+- CMake 3.20+ and Ninja on `PATH`, the build tools LVGL Pro also needs. On Linux and macOS, Make can replace Ninja. Without the emsdk's own Python, Python 3 is needed too. If something is missing, starting a session says what and offers an install command:
+  - Windows: `winget install -e --id Kitware.CMake; winget install -e --id Ninja-build.Ninja`
+  - macOS: `brew install cmake ninja`
+  - Debian/Ubuntu: `sudo apt install cmake ninja-build`
+
+  Restart the editor after installing, so it sees the new `PATH`.
 
 ## Get started
 
@@ -33,7 +38,7 @@ An LVGL Pro Editor extension that allows previewing an LVGL Pro UI on a phone or
 
 Keep your development computer running and connected while previewing. Your devices can use different networks. **Stop Session** ends the connection.
 
-Startup waits for the preview address and HTTPS connection to be ready. Use **Show Output** in the dashboard to see connection status, retries and build logs. The green LED tracks the connection separately from build progress.
+Startup waits for the preview address and HTTPS connection to be ready. Internet mode uses Cloudflare's free Quick Tunnels, which come without an uptime guarantee. If Cloudflare does not activate the preview address within a minute, LVGL Go retries once with a new address, then offers to switch to **Local network (HTTP)**. Use **Show Output** in the dashboard to see connection status, retries and build logs. The green LED tracks the connection separately from build progress.
 
 ## Preview on a local network
 

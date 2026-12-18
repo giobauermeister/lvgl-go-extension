@@ -3,7 +3,7 @@ import { access, chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/p
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import path from 'node:path';
-import { waitForTunnelReady } from './tunnel-readiness';
+import { waitForTunnelReady, TunnelNotPublishedError } from './tunnel-readiness';
 
 const VERSION = '2026.10.1';
 const RELEASES: Record<string, [string, string]> = {
@@ -50,16 +50,29 @@ export class InternetTunnel {
   constructor(private log: (line: string) => void, private disconnected: () => void = () => {}, private launch: typeof spawn = spawn,
     private waitUntilReady = waitForTunnelReady) {}
 
-  async start(executable: string, localOrigin: string, storage: string): Promise<string> {
+  /** Quick Tunnel addresses are random: one Cloudflare failed to activate can be replaced by a fresh tunnel. */
+  async start(executable: string, localOrigin: string, storage: string, attempts = 2): Promise<string> {
+    this.stopping = false;
+    for (let attempt = 1; ; attempt++) {
+      try { return await this.startOnce(executable, localOrigin, storage); }
+      catch (error) {
+        if (!(error instanceof TunnelNotPublishedError) || attempt >= attempts || this.stopping) throw error;
+        this.log('Cloudflare did not activate this preview address. Retrying with a new address…');
+        await this.closed;
+        if (this.stopping) throw error;
+      }
+    }
+  }
+
+  private async startOnce(executable: string, localOrigin: string, storage: string): Promise<string> {
     if (this.child) throw new Error('Tunnel already started.');
     const origin = new URL(localOrigin);
     if (origin.protocol !== 'http:' || origin.hostname !== '127.0.0.1') throw new Error('The tunnel origin must be a loopback HTTP server.');
     await mkdir(storage, { recursive: true });
     const config = path.join(storage, 'quick-tunnel.yaml');
     await writeFile(config, '{}\n');
-    this.stopping = false;
     return new Promise((resolve, reject) => {
-      let url: string | undefined, registered = false, settled = false, checking = false, ready = false;
+      let url: string | undefined, registered = false, settled = false, checking = false, ready = false, ending = false;
       const started = Date.now(), controller = new AbortController();
       this.log('Starting internet tunnel…');
       const child = this.launch(executable, ['tunnel', '--config', config, '--no-autoupdate', '--protocol', 'http2', '--metrics', '127.0.0.1:0', '--url', origin.origin], { shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -68,7 +81,7 @@ export class InternetTunnel {
       const timer = setTimeout(() => { fail(new Error('The internet tunnel did not connect within 45 seconds. Check internet/firewall access and retry.')); }, 45000);
       const fail = (error: Error) => {
         if (settled) return;
-        settled = true; clearTimeout(timer); this.cancelStart = undefined;
+        settled = ending = true; clearTimeout(timer); this.cancelStart = undefined;
         controller.abort(error); child.kill(); reject(error);
       };
       this.cancelStart = () => fail(new Error('Internet session startup canceled.'));
@@ -94,7 +107,8 @@ export class InternetTunnel {
             if (match) url = match[0];
             if (line.includes('Registered tunnel connection')) registered = true;
             // Avoid logging environment/config paths emitted by the third-party CLI.
-            if (/ERR |WRN /.test(line)) this.log('Tunnel: ' + line);
+            // Its shutdown errors are expected when this tunnel is being ended.
+            if (/ERR |WRN /.test(line) && !ending && !this.stopping) this.log('Tunnel: ' + line);
             checkReady();
           }
         };
@@ -102,7 +116,7 @@ export class InternetTunnel {
       child.stdout?.on('data', capture()); child.stderr?.on('data', capture());
       child.once('error', error => fail(new Error(`Could not start cloudflared: ${error.message}`)));
       child.once('close', code => {
-        this.child = undefined;
+        if (this.child === child) this.child = undefined;
         if (!settled) fail(new Error(`cloudflared exited before the public preview was ready (${code}).`));
         else if (ready && !this.stopping) this.disconnected();
       });

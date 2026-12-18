@@ -65,6 +65,17 @@
         "title": "LVGL Go: Open Dashboard"
       }
     ],
+    "configuration": {
+      "title": "LVGL Go",
+      "properties": {
+        "lvglGo.emsdkPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "markdownDescription": "Emscripten SDK folder (the one containing `upstream/emscripten`). Leave empty to use the emsdk LVGL Pro installs, then `$EMSDK`, then `emcc` on `PATH`."
+        }
+      }
+    },
     "jsonValidation": [
       {
         "fileMatch": "lvgl-go.json",

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(lvgl_go C CXX)
 if(NOT EMSCRIPTEN)
-  message(FATAL_ERROR "Use emcmake cmake to configure the LVGL Go runtime")
+  message(FATAL_ERROR "Configure the LVGL Go runtime with the Emscripten CMake toolchain file")
 endif()
 if(NOT UI_DIR OR NOT EXISTS "${UI_DIR}/CMakeLists.txt")
   message(FATAL_ERROR "Set UI_DIR to an exported LVGL Pro C project")

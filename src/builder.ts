@@ -1,5 +1,6 @@
 import { spawn, ChildProcess } from 'node:child_process';
 import { Config, Command, expand } from './config';
+import { windowsInvocation } from './spawn';
 
 export class Builder {
   private timer?: NodeJS.Timeout;
@@ -71,11 +72,13 @@ export class Builder {
     }
     const command = expand(step.command, {});
     const args = step.args.map(arg => expand(arg, {}));
-    const env = { ...process.env, ...Object.fromEntries(Object.entries(step.env ?? {}).map(([key, value]) => [key, expand(value, {})])) };
+    // Toolchain variables first, so a command's own env can still override them.
+    const env = { ...process.env, ...this.config.toolchain?.env, ...Object.fromEntries(Object.entries(step.env ?? {}).map(([key, value]) => [key, expand(value, {})])) };
     this.log(this.redact(`> ${command} ${args.map(arg => JSON.stringify(arg)).join(' ')}`));
     return new Promise((resolve, reject) => {
       // A process group lets Stop terminate compiler children on POSIX too.
-      const child = spawn(command, args, { cwd: step.cwd, env, shell: false, detached: process.platform !== 'win32', windowsHide: true });
+      const run = process.platform === 'win32' ? windowsInvocation(command, args, env) : { command, args };
+      const child = spawn(run.command, run.args, { cwd: step.cwd, env, shell: false, detached: process.platform !== 'win32', windowsHide: true, windowsVerbatimArguments: run.windowsVerbatimArguments });
       this.child = child;
       // Buffer lines so environment values split over chunks are still redacted.
       const write = () => {
@@ -91,7 +94,8 @@ export class Builder {
       const stdout = write(), stderr = write();
       child.stdout?.on('data', stdout);
       child.stderr?.on('data', stderr);
-      child.once('error', reject);
+      child.once('error', (error: NodeJS.ErrnoException) => reject(error.code === 'ENOENT'
+        ? new Error(`${command} was not found. Install it or add it to PATH, then restart the editor.`) : error));
       child.once('close', (code, signal) => {
         stdout(); stderr();
         if (this.child === child) this.child = undefined;

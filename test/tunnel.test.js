@@ -148,3 +148,58 @@ for (const ending of ['stop', 'exit', 'readiness failure']) test(`tunnel ${endin
   await rejection; await new Promise(resolve => setImmediate(resolve));
   assert(signal.aborted); assert.equal(disconnected, 0);
 });
+
+test('an address Cloudflare never activates fails after a minute with a Cloudflare-side explanation', async () => {
+  const { TunnelNotPublishedError } = require('../dist/tunnel-readiness');
+  const f = fixture(url => url.startsWith(origin) ? unavailableDns() : pendingDns());
+  let probes = 0;
+  f.env.probeEdge = async hostname => { probes++; assert.equal(hostname, new URL(origin).hostname); return 'unrouted'; };
+  await assert.rejects(f.run(), error => error instanceof TunnelNotPublishedError && /Quick Tunnel service/.test(error.message) && /Local network/.test(error.message));
+  assert(f.now() >= 60000 && f.now() < 70000); assert(probes >= 3);
+  assert(f.logs.some(line => /Cloudflare has not activated/.test(line)));
+});
+
+test('an address the edge serves keeps waiting for a slow local resolver and says so', async () => {
+  const f = fixture((url, _options, now) => url.startsWith(origin) ? (now < 90000 ? unavailableDns() : preview()) : pendingDns());
+  let probes = 0;
+  f.env.probeEdge = async () => { probes++; return 'routed'; };
+  await f.run();
+  assert(f.now() >= 90000); assert.equal(probes, 1);
+  assert(f.logs.some(line => /Cloudflare is serving the preview address, but this computer’s DNS/.test(line)));
+});
+
+test('an unreachable edge never reports an unpublished address', async () => {
+  const f = fixture((url, options, now) => url.startsWith(origin) ? (now < 100000 ? unavailableDns() : preview()) : pendingDns());
+  f.env.probeEdge = async () => 'unavailable';
+  await f.run();
+  assert(f.now() >= 100000);
+});
+
+test('the tunnel retries once with a new address when Cloudflare does not activate the first one', async t => {
+  const { TunnelNotPublishedError } = require('../dist/tunnel-readiness');
+  const folder = await mkdtemp(path.join(os.tmpdir(), 'lvgl-go-tunnel-'));
+  const children = [], checked = [], logs = [];
+  const tunnel = new InternetTunnel(line => logs.push(line), () => {}, () => {
+    const child = new EventEmitter(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
+    child.kill = () => { queueMicrotask(() => child.emit('close', 0)); return true; };
+    const name = 'address-' + children.push(child);
+    setImmediate(() => child.stderr.write(`INF https://${name}.trycloudflare.com\nINF Registered tunnel connection\n`));
+    return child;
+  }, async publicOrigin => {
+    checked.push(publicOrigin);
+    if (checked.length === 1) throw new TunnelNotPublishedError('not activated');
+  });
+  t.after(async () => { await tunnel.stop(); await rm(folder, { recursive: true, force: true }); });
+  assert.equal(await tunnel.start('cloudflared', 'http://127.0.0.1:50000', folder), 'https://address-2.trycloudflare.com');
+  assert.deepEqual(checked, ['https://address-1.trycloudflare.com', 'https://address-2.trycloudflare.com']);
+  assert(logs.some(line => /Retrying with a new address/.test(line)));
+
+  // A second failure is reported, not retried forever.
+  const again = new InternetTunnel(() => {}, () => {}, () => {
+    const child = new EventEmitter(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
+    child.kill = () => { queueMicrotask(() => child.emit('close', 0)); return true; };
+    setImmediate(() => child.stderr.write('INF https://x.trycloudflare.com\nINF Registered tunnel connection\n'));
+    return child;
+  }, async () => { throw new TunnelNotPublishedError('not activated'); });
+  await assert.rejects(again.start('cloudflared', 'http://127.0.0.1:50000', folder), TunnelNotPublishedError);
+});

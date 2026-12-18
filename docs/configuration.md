@@ -49,6 +49,10 @@ For a custom LVGL source build:
 }
 ```
 
+## Emscripten SDK
+
+Managed builds run `cmake -G Ninja` with the Emscripten CMake toolchain file, as LVGL Pro does, rather than `emcmake`. The VS Code setting `lvglGo.emsdkPath` selects the emsdk folder (the one containing `upstream/emscripten`). Leave it empty to use the emsdk LVGL Pro installs, then `$EMSDK`, then `emcc` on `PATH`. The session output names the Emscripten in use.
+
 ## Custom build commands (advanced)
 
 To use your own browser build, set `build` to an array of commands and `outputDir` to the resulting bundle directory. Each command has a `command`, an `args` array, and optional `cwd` and `env` properties.
@@ -71,7 +75,7 @@ For example, to use a project's existing browser target:
 }
 ```
 
-Commands execute in order, with one build at a time. The watcher waits for a 900 ms quiet period by default; `debounceMs` changes that interval and `watch: false` disables automatic builds.
+Commands execute in order, with one build at a time. When LVGL Go finds an Emscripten SDK (see the README's requirements), its folders are added to `PATH` and `EMSDK`/`EM_CONFIG` are set for these commands, so `emcmake` and `emcc` resolve without further setup. On Windows, `.bat` and `.cmd` commands such as `emcmake` run through `cmd.exe`. The watcher waits for a 900 ms quiet period by default; `debounceMs` changes that interval and `watch: false` disables automatic builds.
 
 Command placeholders include `${workspaceFolder}`, `${projectDir}`, `${buildDir}`, `${extensionDir}` and `${env:NAME}`. Commands run without a shell and require a trusted workspace.
 

@@ -53,7 +53,7 @@ function host({ sidebar = false, failPanel = false } = {}) {
         panels.push(panel); return panel;
       }
     },
-    workspace: { isTrusted: true, createFileSystemWatcher: () => ({ dispose() {}, onDidChange: noop, onDidCreate: noop, onDidDelete: noop }) }
+    workspace: { isTrusted: true, getConfiguration: () => ({ get: () => undefined, update: async () => {} }), createFileSystemWatcher: () => ({ dispose() {}, onDidChange: noop, onDidCreate: noop, onDidDelete: noop }) }
   };
   return { vscode, calls, panels, errors, logs, view, commands };
 }
@@ -162,6 +162,7 @@ for (const mode of ['tab', 'sidebar', 'panel-failure', 'screen-selection', 'scre
     vscode: h.vscode, './dashboard': { Dashboard },
     './export':{exportHtml:async(snapshot,_extension,project)=>{exported++;assert.equal(snapshot.directory,'/fixture/snapshot');assert.equal(project,'ui');return Buffer.from('<html>shared</html>');}},
     'node:fs/promises': { mkdir: async () => {}, readFile: async () => '<title>Fixture</title>' },
+    './toolchain': { findToolchain: async () => ({ source: 'fixture', emsdk: '/emsdk', emscripten: '/emsdk/upstream/emscripten', toolchainFile: '/emsdk/Emscripten.cmake', generator: 'Ninja', env: {} }), installCommand: () => '', ToolchainError: class extends Error {} },
     './project': { nearestProject: async () => '/fixture/ui', prepareManagedBuild: async () => {}, inspectProject: async () => ({ screens: choosingScreen ? ['home_create', 'menu_create'] : [] }) },
     './config': { readConfig: async () => { const config = { projectDir: '/fixture/ui', managedBuild: true, runtime: {}, outputDir: '/fixture/build/bin', entry: 'index.html', appUrl: 'https://go.bauertronix.com.br/app/', tunnel: {} }; configs.push(config); return config; } },
     './server': { PreviewServer: class {
@@ -283,6 +284,7 @@ for (const mode of ['switch', 'remembered', 'multiple', 'no-address', 'cancel'])
     vscode:h.vscode,'./dashboard':{Dashboard},
     'node:fs/promises':{mkdir:async()=>{},readFile:async()=>'<title>Fixture</title>'},
     './network':{localAddresses:()=>addresses},
+    './toolchain': { findToolchain: async () => ({ source: 'fixture', emsdk: '/emsdk', emscripten: '/emsdk/upstream/emscripten', toolchainFile: '/emsdk/Emscripten.cmake', generator: 'Ninja', env: {} }), installCommand: () => '', ToolchainError: class extends Error {} },
     './project':{nearestProject:async()=>'/fixture/ui',inspectProject:async()=>({screens:[]}),prepareManagedBuild:async()=>{}},
     './config':{readConfig:async()=>({projectDir:'/fixture/ui',managedBuild:true,runtime:{},outputDir:'/fixture/bin',entry:'index.html',appUrl:'https://go.bauertronix.com.br/app/',tunnel:{}})},
     './server':{PreviewServer:class{

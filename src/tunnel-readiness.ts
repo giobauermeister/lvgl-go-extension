@@ -1,15 +1,45 @@
 import { isIP } from 'node:net';
+import { lookup } from 'node:dns/promises';
+import https from 'node:https';
+
+type EdgeState = 'routed' | 'unrouted' | 'unavailable';
 
 interface Environment {
   fetch: typeof fetch;
   now: () => number;
   setTimeout: typeof setTimeout;
   clearTimeout: typeof clearTimeout;
+  /** Ask Cloudflare's edge for the hostname directly, bypassing DNS. */
+  probeEdge?: (hostname: string, signal: AbortSignal) => Promise<EdgeState>;
 }
 
-const environment: Environment = { fetch: (...args) => fetch(...args), now: Date.now, setTimeout, clearTimeout };
+const environment: Environment = { fetch: (...args) => fetch(...args), now: Date.now, setTimeout, clearTimeout, probeEdge };
 const DNS_PROVIDERS = ['https://cloudflare-dns.com/dns-query', 'https://dns.google/resolve'];
 const TIMEOUT = 150000;
+/** Normally the edge routes a new tunnel within seconds of its registration. */
+const NOT_PUBLISHED_AFTER = 60000;
+
+/** Cloudflare registered the tunnel but never activated its address. */
+export class TunnelNotPublishedError extends Error {}
+
+/**
+ * Connect to a Cloudflare edge address with the tunnel's hostname as SNI and
+ * Host, so the answer does not depend on DNS. The edge answers 530 (error
+ * 1033) for a hostname it has no tunnel for; anything else reached the tunnel.
+ */
+async function probeEdge(hostname: string, signal: AbortSignal): Promise<EdgeState> {
+  try {
+    const { address } = await lookup('trycloudflare.com', { family: 4 }).catch(() => lookup('trycloudflare.com'));
+    return await new Promise<EdgeState>(resolve => {
+      const request = https.request({ host: address, servername: hostname, path: '/app/', method: 'HEAD', headers: { Host: hostname }, signal }, response => {
+        response.resume();
+        resolve(response.statusCode === 530 ? 'unrouted' : 'routed');
+      });
+      request.once('error', () => resolve('unavailable'));
+      request.end();
+    });
+  } catch { return 'unavailable'; }
+}
 
 /** Check publication without looking up the fresh hostname through the local DNS cache. */
 export async function waitForTunnelReady(origin: string, log: (line: string) => void, signal: AbortSignal, env = environment): Promise<void> {
@@ -47,10 +77,26 @@ export async function waitForTunnelReady(origin: string, log: (line: string) => 
     } catch { signal.throwIfAborted(); return 'unavailable'; }
   };
 
+  // Track the edge separately from DNS: it tells a Cloudflare-side failure
+  // (no tunnel behind the address) from a slow local resolver.
+  let routed = false, unrouted = 0;
+  const edge = async (): Promise<void> => {
+    if (routed || !env.probeEdge) return;
+    const probe = env.probeEdge;
+    const state = await request(requestSignal => probe(hostname, requestSignal)).catch(() => { signal.throwIfAborted(); return 'unavailable' as const; });
+    if (state === 'routed') routed = true;
+    else if (state === 'unrouted') unrouted++;
+  };
+  const notPublished = () => {
+    if (routed || unrouted < 3 || env.now() - started < NOT_PUBLISHED_AFTER) return;
+    throw new TunnelNotPublishedError(`Cloudflare did not activate the preview address within ${Math.round((env.now() - started) / 1000)} seconds: its edge reports no tunnel for it (HTTP 530). `
+      + 'This is a problem with Cloudflare’s free Quick Tunnel service, not with this computer. Try again later, or check Local network (HTTP) in the LVGL Go dashboard.');
+  };
+
   log('Waiting for preview address DNS publication…');
   let nextProgress = started + 10000;
   while (env.now() < deadline) {
-    const results = await Promise.all(DNS_PROVIDERS.map(dns));
+    const [results] = await Promise.all([Promise.all(DNS_PROVIDERS.map(dns)), edge()]);
     signal.throwIfAborted();
     if (results.includes('published')) {
       log(`Preview address published (${elapsed()}). Allowing DNS to settle…`);
@@ -78,6 +124,9 @@ export async function waitForTunnelReady(origin: string, log: (line: string) => 
   let detail = 'Public HTTPS is not responding yet', previous = '';
   nextProgress = 0;
   while (env.now() < deadline) {
+    await edge();
+    signal.throwIfAborted();
+    notPublished();
     try {
       const ready = await request(async requestSignal => {
         const response = await env.fetch(`${origin}/app/`, { redirect: 'error', cache: 'no-store', signal: requestSignal });
@@ -92,7 +141,8 @@ export async function waitForTunnelReady(origin: string, log: (line: string) => 
       signal.throwIfAborted();
       const code = error?.cause?.code ?? error?.code;
       detail = code === 'ENOTFOUND' || code === 'EAI_AGAIN'
-        ? 'The computer’s DNS has not resolved the preview address yet'
+        ? routed ? 'Cloudflare is serving the preview address, but this computer’s DNS has not resolved it yet'
+          : unrouted ? 'Cloudflare has not activated the preview address yet' : 'The computer’s DNS has not resolved the preview address yet'
         : 'Public HTTPS is not responding yet';
     }
     if (detail !== previous || env.now() >= nextProgress) {
