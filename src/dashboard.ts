@@ -165,7 +165,7 @@ export class Dashboard implements vscode.WebviewViewProvider, vscode.Disposable 
       @media(max-width:260px){body{padding:18px 12px}.actions{grid-template-columns:1fr}}
       </style></head><body><main>
       <header class="service"><div class="brand-mark" aria-hidden="true">${logo}</div><div class="service-info"><h1>LVGL Go</h1><p class="connection" role="status"><span id="connection-led" class="led" aria-hidden="true"></span><span id="connection-label">Not running</span></p></div><button id="output" class="output" title="Show Output" aria-label="Show Output">${icon('terminal')}</button></header>
-      <label class="network-option"><input id="local" type="checkbox" aria-describedby="network-note">Local network (HTTP)</label><p id="network-note" class="network-note">Internet preview · works across networks.</p>
+      <label class="network-option"><input id="local" type="checkbox" aria-describedby="network-note">Local network</label><p id="network-note" class="network-note">Internet preview · works across networks.</p>
       <div><button id="start" class="session-button primary">${icon('play')}<span>Start Session</span></button><button id="stop" class="session-button stop" hidden>${icon('stop')}<span>Stop Session</span></button></div>
       <div class="project-card">${icon('folder')}<div class="project-info"><p class="eyebrow">Project</p><p id="project" class="project-name">Current LVGL Pro project</p><p id="project-path" class="project-path" hidden></p></div></div>
       <p id="message" class="notice" hidden></p>
@@ -180,8 +180,8 @@ export class Dashboard implements vscode.WebviewViewProvider, vscode.Disposable 
       $('local').onchange = () => vscode.postMessage({action:'local',checked:$('local').checked});
       addEventListener('message', ({data:s}) => {
         $('local').checked=s.localNetwork===true; $('local').disabled=s.busy || s.active;
-        $('network-note').textContent=s.localNetwork ? 'Same network · opens directly on your computer.' : 'Internet preview · works across networks.';
-        $('pair-hint').textContent=s.localNetwork ? 'Scan with your phone’s camera. Keep both devices on the same local network.' : 'Open LVGL Go on your device, then scan this code.';
+        $('network-note').textContent=s.localNetwork ? 'Same network · HTTPS directly from your computer.' : 'Internet preview · works across networks.';
+        $('pair-hint').textContent=s.localNetwork ? 'Scan with your phone’s camera. Keep both devices on the same local network. The first time, the browser asks whether to trust this computer: continue to the page.' : 'Open LVGL Go on your device, then scan this code.';
         const name=s.project ? s.project.replaceAll(String.fromCharCode(92),'/').split('/').filter(Boolean).pop() : '';
         $('project').textContent=name || 'Current LVGL Pro project'; $('project').title=s.project;
         $('project-path').textContent=s.project; $('project-path').title=s.project; $('project-path').hidden=!s.project;

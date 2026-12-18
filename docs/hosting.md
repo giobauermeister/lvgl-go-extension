@@ -6,11 +6,15 @@ The PWA serves the mobile launcher, QR scanner and icons. In Internet mode, prev
 
 ## Local network preview
 
-Check **Local network (HTTP)** in the extension dashboard before **Start Session**. Internet mode is the initial default, and the checkbox remembers your choice. Stop the session before switching modes.
+Check **Local network** in the extension dashboard before **Start Session**. Internet mode is the initial default, and the checkbox remembers your choice. Stop the session before switching modes.
 
 The extension serves both the app and WASM preview directly from a private IPv4 address on your computer. Scan the QR code with your phone's camera or open the pairing link in a browser on the same network. If several LAN adapters are available, choose the network shared with your device. No tunnel or separate PWA deployment is used for that session; `appUrl` applies only to Internet mode.
 
-Live reload, screen/display selection, hardware frames, console and memory monitoring work locally. HTTP does not provide the secure context required for app installation, service workers or the browser camera scanner. Use the local URL directly rather than scanning it inside the hosted HTTPS app.
+The session uses HTTPS. No public certificate authority certifies a private network address, so the extension creates a certificate for the computer's local addresses and its `.local` name, and signs it itself. The certificate is valid for 397 days and is renewed a month before it expires; a new network address is added to it. The session also keeps its port when it is free. Devices therefore keep the certificate they accepted. The first time, the device's browser warns that the connection is not private: continue to the page. **Show Output** prints the certificate's SHA-256 fingerprint.
+
+Plain HTTP is not offered: Safari on iOS 27 runs HTTP pages without its JavaScript and WebAssembly JIT, which makes 3D and other demanding UIs many times slower.
+
+Live reload, screen/display selection, hardware frames, console and memory monitoring work locally. App installation, service workers and the browser camera scanner need a certificate the browser trusts, not one it was told to accept. Use the local URL directly rather than scanning it inside the installed app.
 
 Keep the computer running. Its firewall must allow the preview connection, and guest Wi-Fi/client isolation must not block traffic between the devices. Switching networks or changing the computer's address may require restarting the session. Emscripten and matching LVGL resources must already be installed to build without internet access.
 
@@ -31,7 +35,7 @@ The launcher is a static site. You can serve it with your own web server or a st
 
 `appUrl` selects an existing launcher deployment. It does not start a web server or host the PWA. The address must use HTTPS, have exactly the `/app/` path and contain no query, fragment or credentials. Omit it to use the default app.
 
-You can host the PWA on your own computer or private network if the phone can reach that HTTPS address and trusts its certificate. A phone's `localhost` refers to the phone itself. A custom `appUrl` still uses Internet mode's tunnel for previews. For direct LAN access, use the dashboard's **Local network (HTTP)** checkbox instead.
+You can host the PWA on your own computer or private network if the phone can reach that HTTPS address and trusts its certificate. A phone's `localhost` refers to the phone itself. A custom `appUrl` still uses Internet mode's tunnel for previews. For direct LAN access, use the dashboard's **Local network** checkbox instead.
 
 ## Web server requirements
 

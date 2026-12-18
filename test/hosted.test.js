@@ -133,7 +133,7 @@ async function appFixture(fetcher, options = {}) {
     document: { documentElement: { style: { setProperty: (name, value) => rootStyle.set(name, value) } }, createElement: () => ({ attributes: {}, setAttribute(name, value) { this.attributes[name] = value; }, focus() { env.document.activeElement = this; } }), getElementById: id => nodes.get(id), body: { classList: classes() }, addEventListener: (name, fn) => { documentEvents[name] = fn; } },
     location: { origin: options.origin || appOrigin, pathname: options.pathname || '/app/', hash: options.hash || '' }, history: { replaceState: (...args) => history.push(args) },
     localStorage: { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value) },
-    navigator: {}, matchMedia: () => ({ matches: options.installed ?? true }), isSecureContext: options.secure ?? true,
+    navigator: options.navigator || {}, matchMedia: () => ({ matches: options.installed ?? true }), isSecureContext: options.secure ?? true,
     fetch: fetcher, addEventListener: (name, fn) => { events[name] = fn; }
   };
   vm.runInNewContext(await readFile(path.join(__dirname, '../media/app.js'), 'utf8'), env);
@@ -821,6 +821,21 @@ test('local direct addresses open the preview immediately and survive refresh wi
     assert.equal(f.nodes.get('home').hidden,true);
     assert(f.nodes.get('ui').src.startsWith(origin+tokenPath+'bundle/'));
   }
+});
+
+test('a local HTTPS session page connects directly, hides app-only controls and stays connected offline', async () => {
+  const origin='https://192.168.1.20:54321', registered=[];
+  const navigator={serviceWorker:{register:async(...args)=>{registered.push(args);}}};
+  const f=await appFixture(async()=>({ok:true,json:async()=>({...readyState,transport:'sse'})}),{origin,secure:true,installed:false,pathname:tokenPath,navigator});
+  await new Promise(resolve=>setImmediate(resolve));
+  // Installing, the camera and service workers need a trusted certificate.
+  for(const id of ['scan','install','install-help'])assert.equal(f.nodes.get(id).hidden,true,id);
+  assert.deepEqual(registered,[]);
+  assert.equal(f.nodes.get('home').hidden,true);
+  assert.equal(f.nodes.get('back').hidden,true);
+  assert.equal(f.history.at(-1)[2],tokenPath);
+  assert(f.nodes.get('ui').src.startsWith(origin+tokenPath+'bundle/'));
+  f.events.offline();assert(f.nodes.get('connection-led').classList.contains('on'));
 });
 
 test('old local QR fragments still open directly and canonicalize to a refreshable session path', async () => {

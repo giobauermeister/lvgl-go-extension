@@ -13,6 +13,9 @@
   let connecting = null;
   let stream = null, scanFrame = 0, scanGeneration = 0, connectionGeneration = 0;
   let installPrompt = null;
+  // A local network session serves this page at its own session address, over
+  // HTTP or over HTTPS with the computer's self-signed certificate.
+  const localPage = /^\/s\/[a-f0-9]{48}\/(?:index\.html)?$/.test(location.pathname);
   let scaleMode = 'auto', frameMode = null;
   let startupTimer = null;
   let viewControls = null;
@@ -300,7 +303,7 @@
     const request = new AbortController(); connecting = request;
     try {
       const parsed = LVGLGoSession.parseSession(value, location.origin);
-      const localPreview = parsed.sameOrigin && new URL(parsed.base).protocol === 'http:';
+      const localPreview = parsed.sameOrigin && (localPage || new URL(parsed.base).protocol === 'http:');
       $('back').hidden = localPreview;
       $('brand').href = localPreview ? parsed.path : '/app/';
       $('home').hidden = true; $('player').hidden = false; document.body.classList.add('playing');
@@ -370,7 +373,7 @@
   $('back').onclick = () => { closeConnection(); $('player').hidden = true; $('home').hidden = false; document.body.classList.remove('playing'); history.replaceState(null, '', '/app/'); };
   addEventListener('offline', () => {
     // Losing internet access does not necessarily interrupt a LAN session.
-    if (base && new URL(base).protocol === 'http:') return;
+    if (base && (localPage || new URL(base).protocol === 'http:')) return;
     connection(false); if (base) $('status').textContent = 'Reconnecting…';
   });
   addEventListener('beforeinstallprompt', event => { event.preventDefault(); installPrompt = event; });
@@ -380,13 +383,14 @@
   };
   $('close-install').onclick = () => $('install-dialog').close();
   const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
-  $('install').hidden = installed || !isSecureContext; $('install-help').hidden = installed || !isSecureContext;
-  $('scan').hidden = !isSecureContext;
+  // Installing, the camera and service workers need a trusted HTTPS page: not a
+  // local session, whose certificate the browser was only told to accept.
+  $('install').hidden = installed || !isSecureContext || localPage; $('install-help').hidden = $('install').hidden;
+  $('scan').hidden = !isSecureContext || localPage;
   $('reconnect').hidden = !remembered();
-  if (!isSecureContext) notice('Local HTTP preview. Open the extension’s pairing link or scan its QR code with your phone’s camera. App installation and the browser camera scanner require HTTPS.');
-  if (isSecureContext && 'serviceWorker' in navigator) navigator.serviceWorker.register('/app/sw.js', { scope: '/app/' }).catch(() => notice('The preview works, but the offline launcher could not be saved.'));
-  const localPath = new URL(location.origin).protocol === 'http:' && /^\/s\/[a-f0-9]{48}\/(?:index\.html)?$/.test(location.pathname)
-    ? location.pathname.replace(/index\.html$/, '') : null;
+  if (!isSecureContext && !localPage) notice('Local HTTP preview. Open the extension’s pairing link or scan its QR code with your phone’s camera. App installation and the browser camera scanner require HTTPS.');
+  if (isSecureContext && !localPage && 'serviceWorker' in navigator) navigator.serviceWorker.register('/app/sw.js', { scope: '/app/' }).catch(() => notice('The preview works, but the offline launcher could not be saved.'));
+  const localPath = localPage ? location.pathname.replace(/index\.html$/, '') : null;
   const initial = localPath || new URLSearchParams(location.hash.slice(1)).get('session');
   if (initial) void connect(initial);
   else $('home').hidden = false;

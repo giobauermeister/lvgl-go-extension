@@ -50,6 +50,7 @@ export class PreviewServer {
   appUrl = '';
   pairingUrl = '';
   localOrigin = '';
+  port = 0;
 
   constructor(private shell: string, entry: string, private options: ServerOptions = {}) {
     if (options.appUrl) {
@@ -76,6 +77,7 @@ export class PreviewServer {
     this.server.on('error', () => this.setState('error', 'Preview server error. Restart the session.'));
     const address = this.server.address();
     if (!address || typeof address === 'string') throw new Error('Expected a TCP listener.');
+    this.port = address.port;
     const host = advertisedHost.includes(':') ? `[${advertisedHost}]` : advertisedHost;
     this.localOrigin = `${this.options.tls ? 'https' : 'http'}://${host}:${address.port}`;
     this.setPublicOrigin(this.localOrigin);
@@ -89,8 +91,9 @@ export class PreviewServer {
     if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash) throw new Error('Invalid public preview origin.');
     this.url = `${origin.origin}${this.basePath}`;
     this.appUrl = this.options.appUrl ?? `${origin.origin}/app/`;
-    this.pairingUrl = !this.options.appUrl && origin.protocol === 'http:' ? this.url
-      : `${this.appUrl}#session=${encodeURIComponent(this.options.appUrl ? this.url : this.basePath)}`;
+    // A local session serves its own app page at the session address, which
+    // survives camera/link handlers that drop fragments.
+    this.pairingUrl = this.options.appUrl ? `${this.appUrl}#session=${encodeURIComponent(this.url)}` : this.url;
     this.state = { ...this.state, transport };
   }
 
@@ -203,8 +206,7 @@ export class PreviewServer {
     const route = raw.slice(this.basePath.length);
     if (route.split('/').some(p => p === '.' || p === '..') || route.includes('\\') || route.includes('\0')) { res.writeHead(404); res.end(); return; }
     if (route === '' || route === 'index.html') {
-      if (!this.options.appUrl && !this.options.tls) {
-        // A direct session address survives camera/link handlers that drop fragments.
+      if (!this.options.appUrl) {
         this.appHeaders(res);
         res.setHeader('Content-Type', mime['.html']);
         res.end(req.method === 'HEAD' ? undefined : this.shell);

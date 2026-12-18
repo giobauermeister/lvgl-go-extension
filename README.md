@@ -38,15 +38,17 @@ An LVGL Pro Editor extension that allows previewing an LVGL Pro UI on a phone or
 
 Keep your development computer running and connected while previewing. Your devices can use different networks. **Stop Session** ends the connection.
 
-Startup waits for the preview address and HTTPS connection to be ready. Internet mode uses Cloudflare's free Quick Tunnels, which come without an uptime guarantee. If Cloudflare does not activate the preview address within a minute, LVGL Go retries once with a new address, then offers to switch to **Local network (HTTP)**. Use **Show Output** in the dashboard to see connection status, retries and build logs. The green LED tracks the connection separately from build progress.
+Startup waits for the preview address and HTTPS connection to be ready. Internet mode uses Cloudflare's free Quick Tunnels, which come without an uptime guarantee. If Cloudflare does not activate the preview address within a minute, LVGL Go retries once with a new address, then offers to switch to **Local network**. Use **Show Output** in the dashboard to see connection status, retries and build logs. The green LED tracks the connection separately from build progress.
 
 ## Preview on a local network
 
-Internet mode is the default. To connect directly over your LAN, check **Local network (HTTP)** before starting a session. The extension remembers your choice; stop the session before changing it.
+Internet mode is the default. To connect directly over your LAN, check **Local network** before starting a session. The extension remembers your choice; stop the session before changing it.
 
 Keep your computer and device on the same network, then scan the extension's QR code with your phone's camera or use **Open Preview**. If your computer has several LAN adapters, choose the one shared with your device. Local mode serves the app and UI from your computer, with live reload, hardware frames, console and memory monitor. Preview traffic does not need an internet connection.
 
-Local HTTP mode runs in the browser. App installation and the browser camera scanner require HTTPS. If the device cannot connect, check the computer's firewall and whether guest Wi-Fi blocks connections between devices.
+Local mode uses HTTPS with a certificate that your computer creates and signs itself, because Safari on iOS 27 runs plain HTTP pages without its JavaScript and WebAssembly JIT, many times slower. The first time a device opens the preview, its browser warns that the connection is not private. Continue to the page: in Safari, tap **Show Details**, then **visit this website**; in Chrome, tap **Advanced**, then **Proceed**. The certificate stays the same across sessions and networks, and **Show Output** prints its fingerprint.
+
+Local mode runs in the browser. App installation and the browser camera scanner need a trusted certificate, so they work only in Internet mode. If the device cannot connect, check the computer's firewall and whether guest Wi-Fi blocks connections between devices.
 
 The local QR opens the preview directly. The Home button is hidden in local mode; tapping the LVGL Go title reloads the same preview.
 

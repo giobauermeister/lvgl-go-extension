@@ -272,9 +272,9 @@ test('local checkbox validates boolean messages and reflects active/busy state',
   ui.update({active:false,busy:true}); receive({data:webview.messages.at(-1)}); assert.equal(nodes.get('local').disabled,true);
 });
 
-for (const mode of ['switch', 'remembered', 'multiple', 'no-address', 'cancel']) test(`local HTTP session (${mode}) skips the tunnel and manages the selected LAN address`, async () => {
+for (const mode of ['switch', 'remembered', 'multiple', 'no-address', 'cancel', 'port-taken']) test(`local HTTPS session (${mode}) skips the tunnel and manages the selected LAN address`, async () => {
   const h=host(), { Dashboard }=loadModule('dashboard',{vscode:h.vscode});
-  const saved=new Map(mode==='remembered'?[['localNetwork',true]]:[]), started=[], options=[], opened=[], copied=[];
+  const saved=new Map(mode==='remembered'?[['localNetwork',true]]:mode==='port-taken'?[['localPort',50000]]:[]), started=[], options=[], opened=[], copied=[], certificates=[];
   let ensured=0,tunnels=0,stopped=0,builds=0,picks=0;
   h.vscode.env={clipboard:{writeText:async url=>copied.push(url)},openExternal:async uri=>opened.push(uri.href)};
   h.vscode.Uri.parse=href=>({href});
@@ -284,12 +284,16 @@ for (const mode of ['switch', 'remembered', 'multiple', 'no-address', 'cancel'])
     vscode:h.vscode,'./dashboard':{Dashboard},
     'node:fs/promises':{mkdir:async()=>{},readFile:async()=>'<title>Fixture</title>'},
     './network':{localAddresses:()=>addresses},
+    './certificate':{localCertificate:async(directory,hosts)=>{certificates.push({directory,hosts});return {cert:Buffer.from('cert'),key:Buffer.from('key'),fingerprint:'AB:CD',created:true};}},
     './toolchain': { findToolchain: async () => ({ source: 'fixture', emsdk: '/emsdk', emscripten: '/emsdk/upstream/emscripten', toolchainFile: '/emsdk/Emscripten.cmake', generator: 'Ninja', env: {} }), installCommand: () => '', ToolchainError: class extends Error {} },
     './project':{nearestProject:async()=>'/fixture/ui',inspectProject:async()=>({screens:[]}),prepareManagedBuild:async()=>{}},
     './config':{readConfig:async()=>({projectDir:'/fixture/ui',managedBuild:true,runtime:{},outputDir:'/fixture/bin',entry:'index.html',appUrl:'https://go.bauertronix.com.br/app/',tunnel:{}})},
     './server':{PreviewServer:class{
       constructor(_shell,_entry,settings){options.push(settings);this.settings=settings;this.state={revision:null};}
-      async start(storage,bind,port,advertised){started.push({bind,port,advertised});this.localOrigin=`http://${advertised}:54321`;this.setPublicOrigin(this.localOrigin);}
+      async start(storage,bind,port,advertised){
+        started.push({bind,port,advertised});
+        if(port===50000){const error=new Error('in use');error.code='EADDRINUSE';throw error;}
+        this.port=port||54321;this.localOrigin=`${this.settings.tls?'https':'http'}://${advertised}:${this.port}`;this.setPublicOrigin(this.localOrigin);}
       setPublicOrigin(origin){this.appUrl=this.settings.appUrl||origin+'/app/';this.pairingUrl=this.settings.appUrl?this.appUrl+'#session='+encodeURIComponent(origin+'/s/'+'a'.repeat(48)+'/'):origin+'/s/'+'a'.repeat(48)+'/';}
       setState(){} async stop(){stopped++;}
     }},
@@ -311,13 +315,21 @@ for (const mode of ['switch', 'remembered', 'multiple', 'no-address', 'cancel'])
     if(mode==='no-address')assert.match(h.errors[0],/No local IPv4 address/);
     assert.equal(webview.messages.at(-1).busy,false);return;
   }
-  assert.equal(h.errors.length,0);assert.equal(builds,1);assert.equal(started.length,1);
+  assert.deepEqual(h.errors,[]);assert.equal(builds,1);
   assert.equal(options[0].appUrl,undefined);
+  assert.deepEqual(Object.keys(options[0].tls),['cert','key']);assert.equal(String(options[0].tls.cert),'cert');assert.equal(String(options[0].tls.key),'key');
   const selected=mode==='multiple'?'10.0.0.30':'192.168.1.20';
-  assert.deepEqual(started[0],{bind:selected,port:0,advertised:selected});
-  assert(webview.messages.at(-1).url.startsWith(`http://${selected}:54321/s/`));
+  // The certificate names every local address, so switching networks keeps it.
+  assert.deepEqual(certificates[0].directory,require('node:path').join('/fixture/cache','local-https'));
+  for(const item of addresses) assert(certificates[0].hosts.includes(item.address));
+  // A remembered port that is taken falls back to a free one.
+  assert.deepEqual(started.map(item=>item.port),mode==='port-taken'?[50000,0]:[0]);
+  assert.deepEqual(started.at(-1),{bind:selected,port:0,advertised:selected});
+  assert.equal(saved.get('localPort'),54321);
+  assert(webview.messages.at(-1).url.startsWith(`https://${selected}:54321/s/`));
+  assert(h.logs.some(line=>line.includes('AB:CD')));
   assert.equal(webview.messages.at(-1).connected,true);
-  assert(h.logs.some(line=>line.includes('Local network (HTTP)')));
+  assert(h.logs.some(line=>line.includes('Local network (HTTPS)')));
   await webview.receive({action:'open'});await webview.receive({action:'copy'});
   assert.equal(opened[0],webview.messages.at(-1).url);assert.equal(copied[0],opened[0]);
   await webview.receive({action:'local',checked:false});assert.equal(saved.get('localNetwork'),true,'An active session must keep its connection mode');
@@ -326,7 +338,8 @@ for (const mode of ['switch', 'remembered', 'multiple', 'no-address', 'cancel'])
   if(mode==='switch') {
     await webview.receive({action:'local',checked:false});await new Promise(resolve=>setImmediate(resolve));
     await h.commands.get('lvglGo.start')();assert.equal(ensured,1);assert.equal(tunnels,1);
-    assert.equal(options[1].appUrl,'https://go.bauertronix.com.br/app/');assert.equal(started[1].bind,'127.0.0.1');
+    assert.equal(options[1].appUrl,'https://go.bauertronix.com.br/app/');assert.equal(options[1].tls,undefined);assert.equal(started[1].bind,'127.0.0.1');
+    assert.equal(started[1].port,0,'Internet sessions do not reuse the local port');assert.equal(certificates.length,1);
     assert(webview.messages.at(-1).url.startsWith('https://go.bauertronix.com.br/app/'));
     await h.commands.get('lvglGo.stop')();assert.equal(tunnels,0);
   }

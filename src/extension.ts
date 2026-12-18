@@ -12,6 +12,8 @@ import { TunnelNotPublishedError } from './tunnel-readiness';
 import { findToolchain, installCommand, ToolchainError, type Toolchain } from './toolchain';
 import { exportHtml } from './export';
 import { localAddresses } from './network';
+import { localCertificate } from './certificate';
+import { hostname } from 'node:os';
 
 let session: { server: PreviewServer; builder: Builder; watcher: vscode.FileSystemWatcher; tunnel?: InternetTunnel; projectDir: string; config: Config } | undefined;
 let dashboard: Dashboard;
@@ -79,19 +81,34 @@ export function activate(context: vscode.ExtensionContext): void {
       let address = '127.0.0.1';
       if (localNetwork) {
         const addresses = localAddresses();
-        if (!addresses.length) throw new Error('No local IPv4 address found. Connect to Wi-Fi or Ethernet, or uncheck Local network (HTTP) to use Internet mode.');
+        if (!addresses.length) throw new Error('No local IPv4 address found. Connect to Wi-Fi or Ethernet, or uncheck Local network to use Internet mode.');
         const selected = addresses.length === 1 ? addresses[0] : await vscode.window.showQuickPick(
           addresses.map(item => ({ label: item.address, description: item.name, address: item.address })),
           { title: 'LVGL Go: Choose the local network', placeHolder: 'Choose the network shared with your phone or tablet.' });
         if (!selected) { dashboard.update({ status: 'Stopped', message: 'No local network selected.' }); return; }
         address = selected.address;
       }
-      server = new PreviewServer(shell, config.entry, { appUrl: localNetwork ? undefined : config.appUrl });
-      await server.start(path.join(storage, 'published'), address, 0, address);
+      // Local sessions use HTTPS: Safari on iOS 27 runs plain HTTP pages without
+      // its JavaScript and WebAssembly JIT, many times slower.
+      const certificate = localNetwork ? await localCertificate(path.join(context.globalStorageUri.fsPath, 'local-https'),
+        [...localAddresses().map(item => item.address), address, ...localName()]) : undefined;
+      server = new PreviewServer(shell, config.entry, certificate ? { tls: { cert: certificate.cert, key: certificate.key } } : { appUrl: config.appUrl });
+      const published = path.join(storage, 'published');
+      // Keep the local address stable, so browsers keep the certificate they accepted.
+      const port = localNetwork ? context.globalState.get<number>('localPort', 0) : 0;
+      try { await server.start(published, address, port, address); }
+      catch (error) {
+        if (!port || (error as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw error;
+        await server.start(published, address, 0, address);
+      }
       const activeServer = server;
       if (localNetwork) {
-        output.appendLine(`Local network (HTTP): ${server.localOrigin}`);
+        await context.globalState.update('localPort', server.port);
+        output.appendLine(`Local network (HTTPS): ${server.localOrigin}`);
+        if (certificate?.created) output.appendLine('Created this computer’s certificate for local network sessions.');
         output.appendLine('Scan the QR code with your phone’s camera, or open the link on a device on the same local network.');
+        output.appendLine('The first time, the browser warns that the connection is not private, because this computer signed the certificate itself. Continue to the page: in Safari, Show Details, then visit this website; in Chrome, Advanced, then Proceed.');
+        output.appendLine(`Certificate SHA-256 fingerprint: ${certificate?.fingerprint}`);
       } else {
         const executable = await ensureCloudflared(context.globalStorageUri.fsPath, config.tunnel.command, line => output.appendLine(line));
         tunnel = new InternetTunnel(line => output.appendLine(line), () => {
@@ -273,3 +290,9 @@ async function stop(): Promise<void> {
 }
 
 export async function deactivate(): Promise<void> { await stop(); }
+
+/** The computer's multicast DNS name, which phones resolve on the local network. */
+function localName(): string[] {
+  const label = hostname().split('.')[0].toLowerCase();
+  return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label) ? [`${label}.local`] : [];
+}

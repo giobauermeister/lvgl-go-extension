@@ -90,7 +90,7 @@ export async function waitForTunnelReady(origin: string, log: (line: string) => 
   const notPublished = () => {
     if (routed || unrouted < 3 || env.now() - started < NOT_PUBLISHED_AFTER) return;
     throw new TunnelNotPublishedError(`Cloudflare did not activate the preview address within ${Math.round((env.now() - started) / 1000)} seconds: its edge reports no tunnel for it (HTTP 530). `
-      + 'This is a problem with Cloudflare’s free Quick Tunnel service, not with this computer. Try again later, or check Local network (HTTP) in the LVGL Go dashboard.');
+      + 'This is a problem with Cloudflare’s free Quick Tunnel service, not with this computer. Try again later, or check Local network in the LVGL Go dashboard.');
   };
 
   log('Waiting for preview address DNS publication…');

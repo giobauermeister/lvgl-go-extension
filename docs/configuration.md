@@ -87,6 +87,6 @@ Commands execute in order, with one build at a time. When LVGL Go finds an Emscr
 
 Command placeholders include `${workspaceFolder}`, `${projectDir}`, `${buildDir}`, `${extensionDir}` and `${env:NAME}`. Commands run without a shell and require a trusted workspace.
 
-The extension manages its preview port and, in Internet mode, its HTTPS tunnel automatically. Check **Local network (HTTP)** in the dashboard for a direct LAN preview; no project configuration is needed. For an advanced self-hosted Internet-mode deployment, see [PWA hosting](hosting.md).
+The extension manages its preview port and, in Internet mode, its HTTPS tunnel automatically. Check **Local network** in the dashboard for a direct LAN preview over HTTPS; no project configuration is needed. For an advanced self-hosted Internet-mode deployment, see [PWA hosting](hosting.md).
 
 Managed builds read `lvgl_version` on every build and use the matching installed LVGL Pro WebAssembly library. Both the older `include/lvgl/lv_conf.h` layout and the LVGL 9.6 `include/lvgl/config/lv_conf.h` layout are supported. Projects without `lvgl_version` retain the legacy 9.5.0 default; set the attribute in LVGL Pro when migrating them.
