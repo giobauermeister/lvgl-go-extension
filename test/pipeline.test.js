@@ -20,7 +20,7 @@ test('pairing, immutable bundles, MIME, failed publication and source isolation'
   const output = path.join(tmp, 'output');
   await mkdir(output);
   await writeFile(path.join(output, 'index.html'), '<canvas>version one</canvas>');
-  await writeFile(path.join(output, 'index.wasm'), Buffer.from([0, 97, 115, 109]));
+  await writeFile(path.join(output, 'index.wasm'), Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]));
   await mkdir(path.join(output, 'assets'));
   await writeFile(path.join(output, 'assets/ui.data'), Buffer.alloc(1234));
   await writeFile(path.join(output, 'source.c'), 'private source');
@@ -45,7 +45,7 @@ test('pairing, immutable bundles, MIME, failed publication and source isolation'
   const first = await (await fetch(url + 'manifest.json')).json();
   const exportSnapshot=server.publishedSnapshot();
   assert.equal(exportSnapshot.entry,'index.html');
-  assert.deepEqual(first.downloadBytes, { 'index.wasm': 4, 'assets/ui.data': 1234 });
+  assert.deepEqual(first.downloadBytes, { 'index.wasm': 8, 'assets/ui.data': 1234 });
   const firstBundle = url + 'bundle/' + first.revision + '/';
   assert.equal((await fetch(firstBundle + 'index.wasm')).headers.get('content-type'), 'application/wasm');
   assert.equal((await fetch(firstBundle + 'source.c')).status, 404);
@@ -60,7 +60,7 @@ test('pairing, immutable bundles, MIME, failed publication and source isolation'
   const second = await (await fetch(url + 'manifest.json')).json();
   assert.notEqual(server.publishedSnapshot().directory,exportSnapshot.directory);
   assert.match(await readFile(path.join(exportSnapshot.directory,exportSnapshot.entry),'utf8'),/version one/,'An export captures one immutable build while live reload publishes another');
-  assert.deepEqual(second.downloadBytes, { 'index.wasm': 4, 'assets/ui.data': 2345 });
+  assert.deepEqual(second.downloadBytes, { 'index.wasm': 8, 'assets/ui.data': 2345 });
   assert.notEqual(second.revision, first.revision);
   assert.equal(await (await fetch(url + 'bundle/' + second.revision + '/index.html')).text(), 'version two');
   await rm(path.join(output, 'index.html'));

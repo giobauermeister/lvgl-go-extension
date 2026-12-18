@@ -1,12 +1,13 @@
 import http, { ServerResponse } from 'node:http';
 import https from 'node:https';
 import { createReadStream } from 'node:fs';
-import { mkdir, readdir, copyFile, stat, realpath, rm, readFile } from 'node:fs/promises';
+import { mkdir, readdir, copyFile, stat, realpath, rm, readFile, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
 import path from 'node:path';
 import { isPrivateFile } from './assets';
+import { scrubSourcePaths } from './scrub';
 
 export interface SessionState {
   protocol: 1;
@@ -149,7 +150,9 @@ export class PreviewServer {
       const name = path.posix.join(relative, item.name);
       if (item.isDirectory()) await this.copyBundle(src, dest, downloadBytes, name);
       else if (item.isFile() && mime[path.extname(item.name).toLowerCase()]) {
-        await copyFile(src, dest);
+        // Published modules must not name folders of the machines that built them.
+        if (/\.wasm$/i.test(item.name)) await writeFile(dest, scrubSourcePaths(await readFile(src)).wasm);
+        else await copyFile(src, dest);
         if (/\.(wasm|data)$/i.test(name) || /(?:^|\/)lvgl-go-overlay\/frame-\d+\.(png|jpe?g|webp|gif|svg)$/i.test(name)) downloadBytes[name] = (await stat(dest)).size;
       }
       // Symlinks, C sources, XML, maps and arbitrary workspace files are never published.

@@ -28,7 +28,12 @@ set(LVGL_LIBRARY_DIR "" CACHE PATH "LVGL Pro versioned libs directory")
 
 # Applies to custom object libraries and generated component libraries too.
 add_compile_options("-sUSE_SDL=2")
-add_compile_options("-ffile-prefix-map=${UI_DIR}=ui" "-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=lvgl-go-runtime")
+# Source file names end up in log and assert messages: keep this machine's folders out.
+add_compile_options("-ffile-prefix-map=${UI_DIR}=ui" "-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=lvgl-go-runtime"
+  "-ffile-prefix-map=${CMAKE_BINARY_DIR}=build")
+if(EMSCRIPTEN_ROOT_PATH)
+  add_compile_options("-ffile-prefix-map=${EMSCRIPTEN_ROOT_PATH}=emscripten")
+endif()
 # LVGL_GO_PREVIEW lets project code tell this preview apart, as LV_EDITOR_PREVIEW
 # does for LVGL Pro's.
 add_compile_definitions(LV_LVGL_H_INCLUDE_SIMPLE LV_SIM_BUILD LV_USE_XML=0 LVGL_GO_PREVIEW=1)
@@ -68,6 +73,7 @@ elseif(LVGL_LIBRARY_DIR)
   endif()
   # Headers must use exactly the configuration used to build the archive.
   # Import LVGL and its separately packaged ThorVG dependency when supplied.
+  add_compile_options("-ffile-prefix-map=${LVGL_LIBRARY_DIR}=lvgl")
   add_compile_definitions(LV_CONF_PATH="${lvgl_config}")
   set(lvgl_include_dirs "${LVGL_LIBRARY_DIR}/include" "${LVGL_LIBRARY_DIR}/include/lvgl")
   # Custom widgets include lvgl_private.h directly in simple-include mode.

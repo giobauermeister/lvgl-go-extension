@@ -68,6 +68,8 @@ These directories are generated and ignored by Git. Commit the source files, `pa
 
 The repository, VSIX and PWA package contain LVGL Go's integration code and UI assets. They do not bundle LVGL Pro Editor sources, `lv_xml` sources, LVGL SDK headers or libraries, or compiled project previews. The extension locates matching LVGL resources on the user's computer when building a preview. Its C runtime contains calls to LVGL APIs and build configuration references to those resources.
 
+A preview links only LVGL, its public dependencies and the project, never LVGL Pro's `lv_xml` or runtime libraries. Prebuilt libraries embed the absolute source paths of the machines that built them, for LVGL's log and assert messages. LVGL Go compiles its own code with `-ffile-prefix-map`, and when it publishes a preview it reduces every absolute source path in the WebAssembly module's data to its file name, keeping its length. A module it cannot read is not published.
+
 The PWA is a static launcher and needs no Netlify account credentials. Its default public address is `https://go.bauertronix.com.br/app/`; Netlify instructions in the hosting guide use placeholder addresses. Local Netlify state, environment files, private keys, preview caches and build output are ignored by Git.
 
 ## Documentation
