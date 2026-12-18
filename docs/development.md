@@ -16,7 +16,7 @@ Release workflow tests also use Bash and jq.
 
 In VS Code, press F5 to launch an Extension Development Host, then open an LVGL Pro project there. Building UI previews also requires the Emscripten SDK, CMake and Ninja listed in the README.
 
-The runtime prefers SDL’s `opengles2` renderer (WebGL) to present the LVGL framebuffer. LVGL still draws the UI in software, but WebGL avoids an additional full-frame CPU alpha blend during presentation. SDL falls back to its normal renderer selection if WebGL is unavailable. Animated, high-resolution projects can still spend substantial time generating and drawing frames on the browser’s main thread.
+The runtime prefers SDL’s `opengles2` renderer (WebGL) to present the LVGL framebuffer. LVGL still draws the UI in software, but WebGL avoids an additional full-frame CPU alpha blend during presentation. SDL falls back to its normal renderer selection if WebGL is unavailable. A UI may draw with a WebGL context of its own, such as for 3D widgets. After each refresh step the runtime makes that context current again and clears SDL's record of its current context, so SDL switches back to its own context before it draws. Emscripten caches `glGetString` answers for all contexts together; the runtime keeps one cache per context, so a WebGL 2 context does not read SDL's WebGL 1 version and extensions. Animated, high-resolution projects can still spend substantial time generating and drawing frames on the browser’s main thread.
 
 ## GitHub Actions
 

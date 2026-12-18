@@ -10,7 +10,19 @@ const run = promisify(execFile);
 test('C runtime creates the selected screen and preserves screens loaded by custom init or permanent exports', async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'lvgl-go-startup-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  await writeFile(path.join(directory, 'emscripten.h'), 'static void emscripten_set_main_loop(void (*frame)(void), int fps, int forever) { frame(); }\n');
+  await writeFile(path.join(directory, 'emscripten.h'), `
+#define EM_JS_DEPS(name, deps)
+#define EM_JS(ret, name, params, ...) static ret name params {}
+static void emscripten_set_main_loop(void (*frame)(void), int fps, int forever) { frame(); }
+`);
+  await mkdir(path.join(directory, 'emscripten'));
+  // WebGL contexts: SDL creates context 1; a UI with 3D makes its own context 7 current.
+  await writeFile(path.join(directory, 'emscripten/html5.h'), `
+typedef int EMSCRIPTEN_WEBGL_CONTEXT_HANDLE;
+static EMSCRIPTEN_WEBGL_CONTEXT_HANDLE gl_current;
+static EMSCRIPTEN_WEBGL_CONTEXT_HANDLE emscripten_webgl_get_current_context(void) { return gl_current; }
+static int emscripten_webgl_make_context_current(EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context) { gl_current = context; return 0; }
+`);
   await mkdir(path.join(directory, 'SDL2'));
   await writeFile(path.join(directory, 'SDL2/SDL.h'), `
 #include <assert.h>
@@ -21,6 +33,13 @@ static int SDL_SetHint(const char * name, const char * value) {
   assert(!strcmp(name, SDL_HINT_RENDER_DRIVER) && !strcmp(value, "opengles2"));
   renderer_preferred = 1; return 1;
 }
+typedef int SDL_Window;
+typedef void * SDL_GLContext;
+static SDL_GLContext sdl_believes_current;
+static int SDL_GL_MakeCurrent(SDL_Window * window, SDL_GLContext context) {
+  sdl_believes_current = context; gl_current = (int)(size_t)context; return 0;
+}
+static SDL_GLContext SDL_GL_GetCurrentContext(void) { return sdl_believes_current; }
 `);
   await writeFile(path.join(directory, 'lvgl.h'), `
 #pragma once
@@ -30,12 +49,42 @@ typedef struct { int id; } lv_obj_t;
 typedef int lv_display_t;
 typedef int lv_indev_t;
 typedef int lv_group_t;
+typedef int lv_event_t;
+enum { LV_EVENT_REFR_START, LV_EVENT_FLUSH_START, LV_EVENT_FLUSH_FINISH, LV_EVENT_COUNT };
+static void (*display_events[LV_EVENT_COUNT])(lv_event_t *);
+static void lv_display_add_event_cb(lv_display_t * display, void (*cb)(lv_event_t *), int code, void * user) { display_events[code] = cb; }
+static SDL_Window sdl_window_object;
+static SDL_Window * lv_sdl_window_get_window(lv_display_t * display) { return &sdl_window_object; }
+static void sdl_draws(const char * step) {
+  /* SDL's WebGL renderer switches to its context when it believes another is current */
+  if(SDL_GL_GetCurrentContext() != (SDL_GLContext)1) SDL_GL_MakeCurrent(&sdl_window_object, (SDL_GLContext)1);
+  printf("%s:%d\\n", step, gl_current);
+}
+static void lv_refresh(void) {
+#ifdef TEST_REFRESH
+  int code;
+  for(code = 0; code < LV_EVENT_COUNT; code++) if(!display_events[code]) return;
+  display_events[LV_EVENT_REFR_START](NULL);
+  printf("render:%d\\n", gl_current);
+  display_events[LV_EVENT_FLUSH_START](NULL);
+  sdl_draws("flush");
+  display_events[LV_EVENT_FLUSH_FINISH](NULL);
+  printf("after:%d\\n", gl_current);
+  sdl_draws("window-event");
+#endif
+}
 static lv_obj_t empty = {0}, custom = {1}, permanent = {2}, created = {3};
 static lv_obj_t * active = &empty;
 static int device;
 static void lv_init(void) {}
-static void lv_timer_handler(void) {}
-static lv_display_t * lv_sdl_window_create(int w, int h) { assert(renderer_preferred); return &device; }
+static void lv_timer_handler(void) { lv_refresh(); }
+static lv_display_t * lv_sdl_window_create(int w, int h) {
+  assert(renderer_preferred);
+#ifndef TEST_SOFTWARE_RENDERER
+  SDL_GL_MakeCurrent(&sdl_window_object, (SDL_GLContext)1);
+#endif
+  return &device;
+}
 static lv_group_t * lv_group_create(void) { return &device; }
 static void lv_group_set_default(lv_group_t * group) {}
 static void lv_indev_set_group(lv_indev_t * indev, lv_group_t * group) {}
@@ -48,6 +97,9 @@ static void lv_screen_load(lv_obj_t * screen) { active = screen; printf("loaded:
   await writeFile(path.join(directory, 'test_ui.h'), `
 static lv_obj_t * permanent_screen = &permanent;
 static void test_ui_init(const char * assets) {
+#ifdef TEST_UI_GL
+  emscripten_webgl_make_context_current(7);
+#endif
 #ifdef TEST_CUSTOM_LOADS
   lv_screen_load(&custom);
 #endif
@@ -61,7 +113,14 @@ void lvgl_go_memory_baseline(void) {}
   const variants = [
     { defines: ['UI_START_SCREEN=selected_create'], expected: 'created\nloaded:3\n' },
     { defines: ['UI_START_SCREEN=selected_create', 'TEST_CUSTOM_LOADS'], expected: 'loaded:1\n' },
-    { defines: ['UI_INITIAL_SCREEN=permanent_screen', 'UI_START_SCREEN=selected_create'], expected: 'loaded:2\n' }
+    { defines: ['UI_INITIAL_SCREEN=permanent_screen', 'UI_START_SCREEN=selected_create'], expected: 'loaded:2\n' },
+    // SDL presents through WebGL alone: its context stays current throughout.
+    { defines: ['UI_INITIAL_SCREEN=permanent_screen', 'TEST_REFRESH'], expected: 'loaded:2\nrender:1\nflush:1\nafter:1\nwindow-event:1\n' },
+    // A UI with a WebGL context of its own: it is current while LVGL renders and
+    // after SDL flushes, and SDL switches back to its own whenever it draws.
+    { defines: ['UI_INITIAL_SCREEN=permanent_screen', 'TEST_REFRESH', 'TEST_UI_GL'], expected: 'loaded:2\nrender:7\nflush:1\nafter:7\nwindow-event:1\n' },
+    // Without a WebGL renderer for SDL, nothing is switched.
+    { defines: ['UI_INITIAL_SCREEN=permanent_screen', 'TEST_REFRESH', 'TEST_UI_GL', 'TEST_SOFTWARE_RENDERER'], expected: 'loaded:2\n' }
   ];
   for (const [index, variant] of variants.entries()) {
     const binary = path.join(directory, 'startup-' + index);
