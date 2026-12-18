@@ -2,7 +2,7 @@
   "name": "lvgl-go",
   "displayName": "LVGL Go",
   "description": "Preview LVGL Pro UIs live on your phone or tablet.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "publisher": "bauertronix",
   "license": "MIT",
   "repository": {
