@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { mkdtemp, mkdir, writeFile, readFile, rm } = require('node:fs/promises');
+const { mkdtemp, mkdir, writeFile, readFile, rm, stat, utimes } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
@@ -8,7 +8,7 @@ const { PassThrough } = require('node:stream');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { readConfig } = require('../dist/config');
-const { nearestProject, inspectProject, prepareManagedBuild } = require('../dist/project');
+const { nearestProject, inspectProject, prepareManagedBuild, settleFutureTimes } = require('../dist/project');
 const { InternetTunnel } = require('../dist/tunnel');
 const { watchSession, connectSession } = require('../media/updates');
 const { resolveLvglLibrary, editorResourcesDirectory } = require('../dist/lvgl');
@@ -246,6 +246,37 @@ test('custom build adapters remain explicit and do not receive managed CMake fla
   await prepareManagedBuild(config);
   assert(!config.managedBuild);
   assert.deepEqual(config.build[0].args, ['--wasm']);
+});
+
+test('extension files unpacked with a time in the future are re-dated so Ninja does not regenerate forever', async t => {
+  const run = promisify(execFile);
+  const ninja = await run('ninja', ['--version']).then(() => true, () => false);
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'lvgl-go-future-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  // A VSIX packaged in UTC and unpacked at UTC-3 dates every file 3 hours ahead.
+  const extension = path.join(tmp, 'extension'), runtime = path.join(extension, 'runtime'), media = path.join(extension, 'media');
+  await mkdir(runtime, { recursive: true }); await mkdir(media);
+  await writeFile(path.join(runtime, 'CMakeLists.txt'), 'cmake_minimum_required(VERSION 3.20)\nproject(future_fixture NONE)\n'
+    + 'configure_file("${CMAKE_CURRENT_SOURCE_DIR}/../media/hardware.css" "${CMAKE_BINARY_DIR}/hardware.css" COPYONLY)\nadd_custom_target(fixture ALL)\n');
+  await writeFile(path.join(media, 'hardware.css'), '');
+  await writeFile(path.join(media, 'unchanged.js'), '');
+  const now = Date.now(), ahead = new Date(now + 3 * 3600 * 1000), past = new Date(now - 3600 * 1000);
+  for (const file of [path.join(runtime, 'CMakeLists.txt'), path.join(media, 'hardware.css')]) await utimes(file, ahead, ahead);
+  await utimes(path.join(media, 'unchanged.js'), past, past);
+  const build = path.join(tmp, 'build');
+  if (ninja) {
+    await run('cmake', ['-S', runtime, '-B', build, '-G', 'Ninja']);
+    await assert.rejects(run('cmake', ['--build', build]), /still dirty/);
+  }
+  assert.equal(await settleFutureTimes([runtime, media]), 2);
+  for (const file of [path.join(runtime, 'CMakeLists.txt'), path.join(media, 'hardware.css')]) assert((await stat(file)).mtimeMs <= Date.now());
+  assert.equal((await stat(path.join(media, 'unchanged.js'))).mtimeMs, past.getTime());
+  assert.equal(await settleFutureTimes([runtime, media, path.join(tmp, 'missing')]), 0);
+  if (ninja) {
+    await rm(build, { recursive: true, force: true });
+    await run('cmake', ['-S', runtime, '-B', build, '-G', 'Ninja']);
+    await run('cmake', ['--build', build]);
+  } else t.diagnostic('ninja not found: the CMake regeneration loop was not reproduced');
 });
 
 test('extension updates use independent CMake caches while one installation reuses its build', async t => {

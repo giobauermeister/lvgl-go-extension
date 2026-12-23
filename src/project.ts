@@ -1,4 +1,4 @@
-import { access, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, readdir, stat, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Config } from './config';
 import { resolveLvglLibrary } from './lvgl';
@@ -145,6 +145,31 @@ async function writeScreenRegistry(project: ProjectInfo, file: string): Promise<
   if (await readFile(file, 'utf8').catch(() => '') !== content) await writeFile(file, content);
 }
 
+/**
+ * Re-dates files whose modification time is in the future to now, and returns
+ * how many it changed. A VSIX is a ZIP, which stores local times without a time
+ * zone: a package built in UTC unpacks hours ahead west of UTC. CMake's inputs
+ * would then stay newer than the build.ninja it writes, and Ninja would keep
+ * regenerating it until it gives up ("still dirty after 100 tries").
+ */
+export async function settleFutureTimes(directories: string[], now = Date.now()): Promise<number> {
+  let changed = 0;
+  async function visit(directory: string): Promise<void> {
+    const items = await readdir(directory, { withFileTypes: true }).catch(() => []);
+    for (const item of items) {
+      const file = path.join(directory, item.name);
+      if (item.isDirectory()) { await visit(file); continue; }
+      if (!item.isFile()) continue;
+      const info = await stat(file);
+      if (info.mtimeMs <= now + 1000) continue;
+      await utimes(file, info.atime, new Date(now));
+      changed++;
+    }
+  }
+  for (const directory of directories) await visit(directory);
+  return changed;
+}
+
 export async function prepareManagedBuild(config: Config, log: (line: string) => void = () => {}): Promise<void> {
   if (!config.managedBuild) return;
   if (config.runtime.assetsDir) await validateAssets(config.runtime.assetsDir);
@@ -170,6 +195,14 @@ export async function prepareManagedBuild(config: Config, log: (line: string) =>
   if (values.UI_INITIAL_SCREEN && !/^[A-Za-z_]\w*$/.test(values.UI_INITIAL_SCREEN)) throw new Error('runtime.initialScreen must be a generated screen variable name.');
   const configure = config.build[0].args;
   const buildDir = configure[configure.indexOf('-B') + 1];
+  // The runtime's CMakeLists.txt and the media files it copies are CMake inputs.
+  const sourceDir = configure.includes('-S') ? configure[configure.indexOf('-S') + 1] : undefined;
+  if (sourceDir) try {
+    const settled = await settleFutureTimes([sourceDir, path.join(sourceDir, '..', 'media')]);
+    if (settled) log(`Re-dated ${settled} extension files whose time was in the future, so CMake does not regenerate forever.`);
+  } catch (error) {
+    log(`Could not re-date extension files dated in the future (${(error as Error).message}); if Ninja reports "still dirty", reinstall the extension or wait until that time has passed.`);
+  }
   if (config.toolchain && await resetStaleBuild(buildDir, config.toolchain)) {
     log('Rebuilding from scratch: the build folder was configured with another generator or Emscripten.');
   }

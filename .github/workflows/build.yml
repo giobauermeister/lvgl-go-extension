@@ -68,6 +68,11 @@ jobs:
 
       - name: Package extension
         if: github.event_name != 'pull_request'
+        # A VSIX stores local file times without a time zone. Writing them in the
+        # earliest time zone (UTC-12) keeps them in the past wherever it is
+        # installed; in UTC they would unpack hours ahead west of UTC.
+        env:
+          TZ: Etc/GMT+12
         run: npm run package
 
       - name: Package PWA
