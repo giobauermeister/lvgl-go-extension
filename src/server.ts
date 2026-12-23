@@ -231,6 +231,10 @@ export class PreviewServer {
     if (!info.isFile()) { res.writeHead(404); res.end(); return; }
     const extension = path.extname(file).toLowerCase();
     res.setHeader('Content-Type', mime[extension] ?? 'application/octet-stream');
+    // A revision is a fresh snapshot that never changes, so its files can stay in
+    // the browser's cache: reloading the UI (e.g. to start on another display
+    // target) then downloads nothing. `private` keeps them out of shared caches.
+    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
     const compressible = info.size >= 1024 && ['.wasm', '.js', '.data', '.bin', '.html', '.css', '.json', '.svg'].includes(extension);
     const encodings = (req.headers['accept-encoding'] ?? '').toLowerCase().split(',').map(value => {
       const [name, ...parameters] = value.trim().split(';');

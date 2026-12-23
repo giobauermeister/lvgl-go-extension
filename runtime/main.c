@@ -45,6 +45,36 @@ static void share_gl(lv_event_t * event)
     emscripten_webgl_make_context_current(ui_gl);
 }
 
+#ifdef UI_TARGET_REGISTRY
+typedef struct {
+    const char * name;
+    int width;
+    int height;
+    unsigned target;
+} lvgl_go_target_t;
+#include UI_TARGET_REGISTRY
+
+/* The page names the display to start on in its fragment: lvgl-go-display=<name>. */
+EM_JS(int, lvgl_go_requested_target, (const char * names), {
+    var name = new URLSearchParams(location.hash.slice(1)).get("lvgl-go-display");
+    return JSON.parse(UTF8ToString(names)).indexOf(name);
+});
+
+/* Select a target before UI init, as firmware does: init picks the target's fonts,
+ * images and styles, and the screens take its sizes when they are created. Without
+ * a selection every target matches and the first one wins on any display. */
+static const lvgl_go_target_t * select_target(void)
+{
+    int index = lvgl_go_requested_target(lvgl_go_target_names);
+    for(int i = 0; index < 0 && i < lvgl_go_target_count; i++) {
+        if(lvgl_go_targets[i].width == UI_WIDTH && lvgl_go_targets[i].height == UI_HEIGHT) index = i;
+    }
+    if(index < 0 || index >= lvgl_go_target_count) return NULL;
+    LVGL_GO_SET_TARGET(lvgl_go_targets[index].target);
+    return &lvgl_go_targets[index];
+}
+#endif
+
 static void frame(void)
 {
     lv_timer_handler();
@@ -59,7 +89,15 @@ int main(void)
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengles2");
     lvgl_go_gl_strings_per_context();
     lv_init();
-    lv_display_t * display = lv_sdl_window_create(UI_WIDTH, UI_HEIGHT);
+    int width = UI_WIDTH, height = UI_HEIGHT;
+#ifdef UI_TARGET_REGISTRY
+    const lvgl_go_target_t * target = select_target();
+    if(target) {
+        width = target->width;
+        height = target->height;
+    }
+#endif
+    lv_display_t * display = lv_sdl_window_create(width, height);
     if(!display) return 1;
     sdl_gl = emscripten_webgl_get_current_context();
     if(sdl_gl) {

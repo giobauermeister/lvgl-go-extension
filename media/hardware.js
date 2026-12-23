@@ -23,7 +23,7 @@
       top: align(viewportTop + (availableHeight - height * ratio) / 2 + y * ratio) - viewportTop - y * ratio
     };
   }
-  function install(module, canvas, env, { key, changed, baseUrl }) {
+  function install(module, canvas, env, { key, changed, baseUrl, restarting }) {
     const document = env.document, stage = document?.getElementById('hardware-stage');
     if (!stage) return null;
     const viewport = document.getElementById('surface'), image = document.getElementById('hardware-image'), buttons = document.getElementById('hardware-buttons');
@@ -32,7 +32,7 @@
     const cache = new Map();
     const requests = new AbortController();
     let disposed = false;
-    let targets = [], current = -1, width = canvas.width, height = canvas.height;
+    let targets = [], current = -1, width = canvas.width, height = canvas.height, restart = false;
     const startup = new URLSearchParams((env.location.hash || '').replace(/^#/, ''));
     let running = false, choice = startup.get('lvgl-go-frame') === '1' ? true : startup.get('lvgl-go-frame') === '0' ? false : null, frame = null, rendered = null;
     const requested = () => choice ?? !targets[current]?.overlay?.hidden;
@@ -107,6 +107,20 @@
       stage.classList.add('hardware-hint');
       canvas.focus({ preventScroll: true });
     });
+    // A target's sizes and assets are chosen when the UI initializes, so a UI with
+    // target-specific content starts again on the new display. The runtime reads
+    // the display to select from the fragment, like the initial one.
+    function relaunch(index) {
+      const options = new URLSearchParams((env.location.hash || '').replace(/^#/, ''));
+      options.set('lvgl-go-display', targets[index].name);
+      if (choice === null) options.delete('lvgl-go-frame');
+      else options.set('lvgl-go-frame', choice ? '1' : '0');
+      running = false;
+      restarting?.(targets[index].name);
+      try { env.history.replaceState(env.history.state, '', '#' + options); }
+      catch { env.location.hash = options.toString(); }
+      env.location.reload();
+    }
     function sync() {
       if (!running) return;
       width = module._lvgl_go_display_width?.() || canvas.width;
@@ -124,6 +138,7 @@
         && (!t.overlay || (/^frame-\d+\.(png|jpe?g|webp|gif|svg)$/.test(t.overlay.image) && Array.isArray(t.overlay.buttons))))) return;
       if (disposed) return;
       targets = data.targets;
+      restart = data.restart === true;
       // Warm every target, including hidden frames, while WASM is starting.
       for (const target of targets) if (target.overlay) loadAsset(target.overlay);
       sync();
@@ -182,6 +197,7 @@
         if (!running) return;
         if (data.type === 'lvgl-go-frame' && typeof data.visible === 'boolean') { choice = data.visible; refresh(); }
         if (data.type === 'lvgl-go-select-display' && Number.isInteger(data.index) && data.index >= 0 && data.index < targets.length && module._lvgl_go_set_display_size) {
+          if (restart) { if (data.index !== current) relaunch(data.index); return; }
           const target = targets[data.index];
           current = data.index;
           module._lvgl_go_set_display_size(target.width, target.height); sync();

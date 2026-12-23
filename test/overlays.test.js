@@ -99,8 +99,8 @@ test('odd-sized frames keep the UI on physical pixels without changing scale or 
   }
 });
 
-function hardwareFixture({ imageOk = true, manifestOk = true, hash = '', sharedImage = false, targets: customTargets } = {}) {
-  const nodes=new Map(), images=[], keys=[], states=[], requests=[], revoked=[], events={};let blobId=0;
+function hardwareFixture({ imageOk = true, manifestOk = true, hash = '', sharedImage = false, targets: customTargets, restart } = {}) {
+  const nodes=new Map(), images=[], keys=[], states=[], requests=[], revoked=[], events={}, reloads=[], restarts=[];let blobId=0;
   const node=()=>({style:{},hidden:false,events:{},attributes:{},children:[],classList:new Set(),setAttribute(k,v){this.attributes[k]=v;},replaceChildren(...children){this.children=children;},contains(child){return child===this||this.children.includes(child);},addEventListener(k,v){this.events[k]=v;},setPointerCapture(){},focus(){}});
   for(const id of ['surface','hardware-stage','hardware-image','hardware-buttons','hardware-screen-hint'])nodes.set(id,node());
   nodes.get('hardware-stage').classList.remove = nodes.get('hardware-stage').classList.delete;
@@ -111,15 +111,46 @@ function hardwareFixture({ imageOk = true, manifestOk = true, hash = '', sharedI
     {name:'viewfinder',width:1280,height:960,overlay:{image:'frame-1.png',x:770,y:990,hidden:false,buttons:[]}}, {name:'plain',width:1600,height:1200}];
   if(sharedImage)targets[1].overlay.image=targets[0].overlay.image;
   const module={_lvgl_go_display_width:()=>width,_lvgl_go_display_height:()=>height,_lvgl_go_set_display_size:(w,h)=>{width=w;height=h;return 1;}};
-  const env={location:{href:'https://preview.test/bundle/revision/index.html',hash},innerWidth:844,innerHeight:303,
+  const location={href:'https://preview.test/bundle/revision/index.html',hash,reload:()=>reloads.push(location.hash)};
+  const env={location,history:{state:null,replaceState:(state,title,url)=>{location.hash=url;}},innerWidth:844,innerHeight:303,
     document:{getElementById:id=>nodes.get(id),createElement:node},Image:class {constructor(){images.push(this);}},
     URL:{createObjectURL:()=> 'blob:frame-'+(++blobId),revokeObjectURL:url=>revoked.push(url)},
     addEventListener:(name,listener)=>{events[name]=listener;},
-    fetch:async (url,options)=>{requests.push({url,options});return url.endsWith('manifest.json')?({ok:manifestOk,json:async()=>({version:1,targets})}):({ok:imageOk,blob:async()=>({})});}};
-  const hardware=install(module,canvas,env,{key:event=>keys.push(event.key),changed:state=>states.push(state)});
+    fetch:async (url,options)=>{requests.push({url,options});return url.endsWith('manifest.json')?({ok:manifestOk,json:async()=>({version:1,targets,...(restart===undefined?{}:{restart})})}):({ok:imageOk,blob:async()=>({})});}};
+  const hardware=install(module,canvas,env,{key:event=>keys.push(event.key),changed:state=>states.push(state),restarting:name=>restarts.push(name)});
   const load=(index,w,h)=>{Object.assign(images[index],{naturalWidth:w,naturalHeight:h});images[index].onload();};
-  return {hardware,nodes,images,keys,states,canvas,module,load,requests,revoked,events};
+  return {hardware,nodes,images,keys,states,canvas,module,load,requests,revoked,events,reloads,restarts,location};
 }
+
+// Startup waits for every frame image, as in the browser.
+async function started(f) {
+  const starting=f.hardware.ready();await f.hardware.loaded;
+  f.load(0,523,773);f.load(1,2931,3078);await starting;
+}
+
+test('targets with their own sizes and assets restart on the selected display instead of resizing it', async () => {
+  const f=hardwareFixture({restart:true,hash:'#lvgl-go-parent=https%3A%2F%2Fapp.test&lvgl-go-display=oled&lvgl-go-frame=0'});
+  await started(f);
+  assert.equal(f.hardware.state().current,0);
+  f.hardware.handle({type:'lvgl-go-select-display',index:0});
+  assert.deepEqual(f.reloads,[],'The display already shown does not restart');
+  f.hardware.handle({type:'lvgl-go-select-display',index:1});
+  assert.deepEqual([f.module._lvgl_go_display_width(),f.module._lvgl_go_display_height()],[368,448],'The running UI is not resized');
+  assert.deepEqual(f.restarts,['viewfinder']);
+  assert.equal(f.reloads.length,1);
+  const options=new URLSearchParams(f.reloads[0].replace(/^#/,''));
+  assert.equal(options.get('lvgl-go-display'),'viewfinder');
+  assert.equal(options.get('lvgl-go-parent'),'https://app.test','The host bridge survives the restart');
+  assert.equal(options.get('lvgl-go-frame'),'0','The frame choice survives the restart');
+  f.hardware.handle({type:'lvgl-go-select-display',index:2});
+  assert.equal(f.reloads.length,1,'Nothing more runs once the restart is under way');
+  const fresh=hardwareFixture({restart:true});await started(fresh);
+  fresh.hardware.handle({type:'lvgl-go-select-display',index:2});
+  assert.equal(new URLSearchParams(fresh.reloads[0].slice(1)).get('lvgl-go-frame'),null,'Without a choice each target keeps its own frame default');
+  const resizing=hardwareFixture({restart:false});await started(resizing);
+  resizing.hardware.handle({type:'lvgl-go-select-display',index:1});
+  assert.deepEqual(resizing.reloads,[]);assert.equal(resizing.hardware.state().current,1);
+});
 
 test('frame toggle and target changes preserve the module, route touch keys, and follow live LVGL dimensions', async () => {
   const f=hardwareFixture();f.hardware.ready();await f.hardware.loaded;

@@ -27,6 +27,53 @@ async function libraryFixture(root, version = '9.5.0', magic = [0, 97, 115, 109]
   return directory;
 }
 
+test('managed builds select the shown target before UI init and restart only target-specific UIs on a switch', async t => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'lvgl-go-targets-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const project = path.join(tmp, 'ui'), cache = path.join(tmp, 'cache');
+  await mkdir(path.join(project, 'screens'), { recursive: true });
+  // Generated export fixture emitted for the test; existing Editor files remain read-only.
+  await writeFile(path.join(project, 'project.xml'), `<project name="example" lvgl_version="9.6.0"><targets>
+    <target name="small"><display width="480" height="320"/></target>
+    <target name="large-2"><display width="800" height="480"/></target></targets></project>`);
+  for (const file of ['CMakeLists.txt', 'example.h']) await writeFile(path.join(project, file), '');
+  await writeFile(path.join(project, 'file_list_gen.cmake'), 'set(PROJECT_SOURCES ${CMAKE_CURRENT_LIST_DIR}/example_gen.c ${CMAKE_CURRENT_LIST_DIR}/screens/home_gen.c)');
+  await writeFile(path.join(project, 'example_gen.c'), 'if (example_check_target(EXAMPLE_TARGET_ALL)) {}');
+  const header = ['void example_set_target(uint32_t target);', '#define EXAMPLE_TARGET_UNDEFINED  (0 << 1)',
+    '#define EXAMPLE_TARGET_SMALL      (1 << 1)', '#define EXAMPLE_TARGET_LARGE_2    (1 << 2)', '#define EXAMPLE_TARGET_ALL        0x0FFFFFFF'].join('\n');
+  await writeFile(path.join(project, 'example_gen.h'), header);
+  await writeFile(path.join(project, 'screens', 'home_gen.c'), 'lv_obj_t * home_create(void) { lv_obj_create(NULL); }');
+  const config = await readConfig(project, '/extension', cache);
+  config.runtime.lvglLibraryDir = await libraryFixture(path.join(tmp, 'resources'), '9.6.0');
+  const registry = path.join(path.dirname(config.outputDir), 'lvgl_go_targets.h');
+  const manifest = async () => JSON.parse(await readFile(path.join(config.outputDir, 'lvgl-go-overlay', 'manifest.json'), 'utf8'));
+  const info = await inspectProject(project);
+  assert.deepEqual(info.targets.map(target => target.macro), ['EXAMPLE_TARGET_SMALL', 'EXAMPLE_TARGET_LARGE_2']);
+  assert.equal(info.targetSpecific, false);
+  await prepareManagedBuild(config);
+  assert(config.build[0].args.includes('-DUI_TARGET_REGISTRY=' + registry));
+  const content = await readFile(registry, 'utf8');
+  assert.match(content, /#define LVGL_GO_SET_TARGET example_set_target/);
+  assert.match(content, /\{ "small", 480, 320, EXAMPLE_TARGET_SMALL \},\n {4}\{ "large-2", 800, 480, EXAMPLE_TARGET_LARGE_2 \}/);
+  assert.match(content, /lvgl_go_target_names\[\] = "\[\\"small\\",\\"large-2\\"\]"/);
+  // Every check names TARGET_ALL: all targets share one UI, so a switch only resizes.
+  assert.equal((await manifest()).restart, undefined);
+  await writeFile(path.join(project, 'screens', 'home_gen.c'), 'lv_obj_t * home_create(void) { lv_obj_create(NULL); if (example_check_target(EXAMPLE_TARGET_LARGE_2)) {} }');
+  await prepareManagedBuild(config);
+  assert.equal((await manifest()).restart, true);
+  // Exports without <name>_set_target() cannot select a target.
+  await writeFile(path.join(project, 'example_gen.h'), header.replace('void example_set_target(uint32_t target);', ''));
+  await prepareManagedBuild(config);
+  assert(config.build[0].args.includes('-DUI_TARGET_REGISTRY='));
+  assert.equal((await manifest()).restart, undefined);
+  // A configured display size takes the place of the project's targets.
+  await writeFile(path.join(project, 'example_gen.h'), header);
+  config.runtime.width = 640; config.runtime.height = 360;
+  await prepareManagedBuild(config);
+  assert(config.build[0].args.includes('-DUI_TARGET_REGISTRY='));
+  assert(!config.build[0].args.includes('-DUI_TARGET_REGISTRY=' + registry));
+});
+
 test('an open exported project builds without config, sim or web and refreshes its generated metadata', async t => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'lvgl-go-managed-'));
   t.after(() => rm(tmp, { recursive: true, force: true }));

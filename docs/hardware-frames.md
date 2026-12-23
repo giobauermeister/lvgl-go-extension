@@ -19,9 +19,16 @@ The display's optional `radius` rounds the preview's corners in framebuffer pixe
 
 A commented overlay declaration is supported as a fallback for Editor versions that do not yet accept these elements. An active overlay takes precedence over the commented version for that display.
 
-Each target uses its own frame and buttons. Targets without an overlay remain available in the Display menu and show the UI alone. Selecting a display changes LVGL's logical resolution and fires `LV_EVENT_RESOLUTION_CHANGED`. Custom layout callbacks must be registered for simulation builds (`LV_SIM_BUILD`) to react to those changes. `LV_EDITOR_PREVIEW` remains specific to Editor preview.
+Each target uses its own frame and buttons. Targets without an overlay remain available in the Display menu and show the UI alone.
 
-Frame visibility starts from `hidden`. Your frame visibility and display selection are retained across live rebuilds within the session. Auto/Fit scale the image, viewport and touch regions together. Frame toggles and display selection preserve the running WASM instance. Physical keyboards continue to control the UI; preview controls use touch and do not open a virtual keyboard.
+The preview selects the shown target before it initializes the UI, as firmware does with `<name>_set_target()`. Blocks with `if_target` therefore apply: the fonts, images, styles and constants of the selected target. Exports from Editor versions without `<name>_set_target()` start with every target selected, as before.
+
+What selecting another display does depends on the UI:
+
+- If any `if_target` block gives the targets different content, the UI restarts on the new display with that target selected. Sizes, fonts and images are fixed when the UI initializes, so resizing the running UI would keep the previous target's. The restart loads the UI again from the browser's cache, since a live preview lets the browser keep a build's files until the next build (exported HTML restarts from its embedded copy), and returns to the initial screen and subject values.
+- Otherwise every target shares one UI, and the running UI is resized: LVGL's logical resolution changes and `LV_EVENT_RESOLUTION_CHANGED` fires. Custom layout callbacks must be registered for simulation builds (`LV_SIM_BUILD`) to react to those changes. `LV_EDITOR_PREVIEW` remains specific to Editor preview.
+
+Frame visibility starts from `hidden`. Your frame visibility and display selection are retained across live rebuilds within the session. Auto/Fit scale the image, viewport and touch regions together. Frame toggles, and display selection in UIs without target-specific content, preserve the running WASM instance. Physical keyboards continue to control the UI; preview controls use touch and do not open a virtual keyboard.
 
 Tap outside the UI and hardware buttons to highlight the touch areas.
 

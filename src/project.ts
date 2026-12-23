@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { Config } from './config';
 import { resolveLvglLibrary } from './lvgl';
 import { validateAssets } from './assets';
-import { prepareOverlays } from './overlays';
+import { prepareOverlays, readDisplayTargets } from './overlays';
 import { resetStaleBuild } from './toolchain';
 
 export async function exists(file: string): Promise<boolean> {
@@ -30,6 +30,10 @@ export interface ProjectInfo {
   initialScreen?: string;
   screens: string[];
   permanentScreens: string[];
+  /** Display targets the export can select with `<name>_set_target()`, in project.xml order. */
+  targets: { name: string; width: number; height: number; macro: string }[];
+  /** Generated code checks a specific target, so a target's sizes and assets differ. */
+  targetSpecific: boolean;
 }
 
 export async function inspectProject(directory: string): Promise<ProjectInfo> {
@@ -63,12 +67,55 @@ export async function inspectProject(directory: string): Promise<ProjectInfo> {
     return new RegExp(`\\blv_obj_t\\s*\\*\\s*${constructor}\\s*\\(\\s*(?:void\\s*)?\\)`).test(source)
       && /\blv_obj_create\s*\(\s*NULL\s*\)/.test(source) ? constructor : undefined;
   }))).filter((name): name is string => !!name).sort();
+  const { targets, targetSpecific } = await inspectTargets(directory, name, xml, sources);
   return {
     directory, name, lvglVersion: (attribute(project, 'lvgl_version') ?? '9.5.0').replace(/^v/, ''),
     width: Number(attribute(display, 'width')) || 800,
     height: Number(attribute(display, 'height')) || 480,
-    initialScreen, screens, permanentScreens
+    initialScreen, screens, permanentScreens, targets, targetSpecific
   };
+}
+
+/** Map project.xml's targets to the target macros of the generated header. Exports
+ * from Editor versions without `<name>_set_target()` have none to select. */
+async function inspectTargets(directory: string, name: string, xml: string, sources: string): Promise<Pick<ProjectInfo, 'targets' | 'targetSpecific'>> {
+  const none = { targets: [], targetSpecific: false };
+  const header = await readFile(path.join(directory, `${name}_gen.h`), 'utf8').catch(() => '');
+  if (!new RegExp(`\\bvoid\\s+${name}_set_target\\s*\\(\\s*uint32_t\\b`).test(header)) return none;
+  const prefix = name.toUpperCase() + '_TARGET_';
+  const macros = [...header.matchAll(new RegExp(`^#define\\s+(${prefix}\\w+)\\s+\\(\\s*1\\s*<<\\s*\\d+\\s*\\)`, 'gm'))].map(match => match[1]);
+  let declared;
+  try { declared = readDisplayTargets(xml); } catch { return none; }
+  const named = declared.map(target => macros.find(macro => macro === prefix + target.name.toUpperCase().replace(/[^A-Z0-9]/g, '_')));
+  // The generator numbers the targets in project.xml order; use that if a name maps differently.
+  const chosen = named.every(Boolean) ? named as string[] : macros.length === declared.length ? macros : undefined;
+  if (!chosen || !declared.length) return none;
+  const targets = declared.map((target, index) => ({ name: target.name, width: target.width, height: target.height, macro: chosen[index] }));
+  // Blocks with if_target compile to <name>_check_target(<one target>); without any,
+  // every check names <NAME>_TARGET_ALL and all targets share the same UI.
+  const files = [`${name}_gen.h`, ...new Set([...sources.matchAll(/\$\{CMAKE_CURRENT_LIST_DIR\}\/([^\s;"()]+_gen\.c)/g)]
+    .map(match => match[1]).filter(file => !file.split('/').includes('..')))];
+  const check = new RegExp(`\\b${name}_check_target\\s*\\(\\s*(?!${prefix}ALL\\b)${prefix}\\w+\\s*\\)`);
+  let targetSpecific = false;
+  for (const file of files) {
+    if (check.test(await readFile(path.join(directory, file), 'utf8').catch(() => ''))) { targetSpecific = true; break; }
+  }
+  return { targets, targetSpecific };
+}
+
+async function writeTargetRegistry(project: ProjectInfo, file: string): Promise<void> {
+  const content = [
+    '/* LVGL Go target registry: project.xml targets and their generated macros. */',
+    `#define LVGL_GO_SET_TARGET ${project.name}_set_target`,
+    'static const lvgl_go_target_t lvgl_go_targets[] = {',
+    ...project.targets.map(target => `    { ${JSON.stringify(target.name)}, ${target.width}, ${target.height}, ${target.macro} },`),
+    '};',
+    `static const int lvgl_go_target_count = ${project.targets.length};`,
+    `static const char lvgl_go_target_names[] = ${JSON.stringify(JSON.stringify(project.targets.map(target => target.name)))};`,
+    ''
+  ].join('\n');
+  await mkdir(path.dirname(file), { recursive: true });
+  if (await readFile(file, 'utf8').catch(() => '') !== content) await writeFile(file, content);
 }
 
 async function writeScreenRegistry(project: ProjectInfo, file: string): Promise<void> {
@@ -132,7 +179,16 @@ export async function prepareManagedBuild(config: Config, log: (line: string) =>
   const registry = path.join(buildDir, 'lvgl_go_screens.h');
   await writeScreenRegistry(project, registry);
   values.UI_SCREEN_REGISTRY = registry.replace(/\\/g, '/');
+  // Select the displayed target before UI init, as firmware does. Without it every
+  // target is selected and the first target's sizes and assets win on all displays.
+  values.UI_TARGET_REGISTRY = '';
+  if (project.targets.length && config.runtime.width === undefined && config.runtime.height === undefined) {
+    const targets = path.join(buildDir, 'lvgl_go_targets.h');
+    await writeTargetRegistry(project, targets);
+    values.UI_TARGET_REGISTRY = targets.replace(/\\/g, '/');
+  }
   const args = config.build[0].args.filter(arg => !arg.startsWith('-G') && !Object.keys(values).some(key => arg.startsWith(`-D${key}=`)));
   config.build[0].args = [...args, ...(config.toolchain ? ['-G' + config.toolchain.generator] : []), ...Object.entries(values).map(([key, value]) => `-D${key}=${value}`)];
-  await prepareOverlays(config.projectDir, config.outputDir, config.entry, { width: Number(values.UI_WIDTH), height: Number(values.UI_HEIGHT) });
+  await prepareOverlays(config.projectDir, config.outputDir, config.entry, { width: Number(values.UI_WIDTH), height: Number(values.UI_HEIGHT) },
+    { restart: !!values.UI_TARGET_REGISTRY && project.targetSpecific && project.targets.length > 1 });
 }

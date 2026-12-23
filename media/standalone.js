@@ -53,6 +53,7 @@
       selected('display', displayNames, displayButtons, data.current, 'Custom display');
       $('frame-control').hidden = !data.frameAvailable; $('frame-toggle').checked = data.frameVisible;
     }
+    if (data.type === 'lvgl-go-restarting') { ready = false; closeMenus(); memoryMonitor.clear(); $('loading').hidden = false; }
     if (data.type === 'lvgl-go-ready') {
       ready = true; $('loading').hidden = true;
       screenNames = data.screens;

@@ -76,7 +76,10 @@ export function readDisplayTargets(xml: string): DisplayTarget[] {
 }
 
 /** Publish only referenced frame images and normalized public metadata. */
-export async function prepareOverlays(projectDir: string, outputDir: string, entry: string, display?: { width: number; height: number }): Promise<void> {
+/** `restart`: selecting another display restarts the UI with that target selected,
+ * because the target's sizes and assets are fixed when the UI initializes. */
+export async function prepareOverlays(projectDir: string, outputDir: string, entry: string, display?: { width: number; height: number },
+  options: { restart?: boolean } = {}): Promise<void> {
   const targets = readDisplayTargets(await readFile(path.join(projectDir, 'project.xml'), 'utf8'));
   const output = path.join(outputDir, path.dirname(entry), 'lvgl-go-overlay');
   await rm(output, { recursive: true, force: true });
@@ -100,5 +103,5 @@ export async function prepareOverlays(projectDir: string, outputDir: string, ent
     target.overlay.image = name;
   }
   const initial = display ? targets.findIndex(target => target.width === display.width && target.height === display.height) : targets.length ? 0 : -1;
-  await writeFile(path.join(output, 'manifest.json'), JSON.stringify({ version: 1, initial, targets }));
+  await writeFile(path.join(output, 'manifest.json'), JSON.stringify({ version: 1, initial, targets, ...(options.restart ? { restart: true } : {}) }));
 }
