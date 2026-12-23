@@ -96,6 +96,16 @@ test('large WASM downloads negotiate gzip while preserving MIME, CORS and decode
   assert.equal(response.headers.get('content-type'), 'application/wasm');
   assert.equal(response.headers.get('access-control-allow-origin'), appOrigin);
   assert.equal(response.headers.get('vary'), 'Origin, Accept-Encoding');
+  // Revisions never change, so their files stay cached for restarts and revisits;
+  // the session manifest, missing files and unknown revisions must not.
+  assert.equal(response.headers.get('cache-control'), 'private, max-age=31536000, immutable');
+  assert.equal((await fetch(base + 'bundle/' + server.state.revision + '/lvgl-go-overlay/frame-0.png')).headers.get('cache-control'), 'private, max-age=31536000, immutable');
+  assert.equal((await fetch(base + 'manifest.json')).headers.get('cache-control'), 'no-store');
+  for (const missing of ['bundle/' + server.state.revision + '/missing.wasm', 'bundle/' + '0'.repeat(16) + '/index.wasm']) {
+    const absent = await fetch(base + missing);
+    assert.equal(absent.status, 404);
+    assert.equal(absent.headers.get('cache-control'), 'no-store');
+  }
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), wasm);
   for (const encoding of ['identity', 'gzip;q=0, *;q=1']) {
     const plain = await fetch(url, { headers: { 'Accept-Encoding': encoding } });
