@@ -211,6 +211,18 @@
       downloadProgress();
       return;
     }
+    if (event.data?.type === 'lvgl-go-restarting') {
+      // The UI reloads itself to start on another display target: show the
+      // same loading progress as a new build until it reports ready again.
+      clearTimeout(startupTimer); startupTimer = null;
+      closeScreenMenu(); closeDisplayMenu(); memoryMonitor.clear();
+      for (const file of downloads.values()) { file.loaded = 0; file.done = false; }
+      $('loading-label').textContent = 'Loading UI…';
+      $('loading-progress').hidden = true; $('loading-details').hidden = true;
+      $('loading').hidden = false;
+      $('ui').setAttribute('aria-busy', 'true');
+      return;
+    }
     if (!['lvgl-go-ready', 'lvgl-go-error'].includes(event.data?.type)) return;
     clearTimeout(startupTimer); startupTimer = null;
     $('loading').hidden = true;

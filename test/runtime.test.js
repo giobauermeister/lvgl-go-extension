@@ -131,6 +131,95 @@ void lvgl_go_memory_baseline(void) {}
   }
 });
 
+test('C runtime selects the requested target before UI init and opens its display size', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'lvgl-go-target-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  // EM_JS functions become declarations; test_ui.h defines the page's answer.
+  await writeFile(path.join(directory, 'emscripten.h'), `
+#define EM_JS_DEPS(name, deps)
+#define EM_JS(ret, name, params, ...) ret name params;
+static void emscripten_set_main_loop(void (*frame)(void), int fps, int forever) {}
+`);
+  await mkdir(path.join(directory, 'emscripten'));
+  await writeFile(path.join(directory, 'emscripten/html5.h'), `
+typedef int EMSCRIPTEN_WEBGL_CONTEXT_HANDLE;
+static EMSCRIPTEN_WEBGL_CONTEXT_HANDLE emscripten_webgl_get_current_context(void) { return 0; }
+static int emscripten_webgl_make_context_current(EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context) { return 0; }
+`);
+  await mkdir(path.join(directory, 'SDL2'));
+  await writeFile(path.join(directory, 'SDL2/SDL.h'), `
+#define SDL_HINT_RENDER_DRIVER "SDL_RENDER_DRIVER"
+typedef int SDL_Window;
+static int SDL_SetHint(const char * name, const char * value) { return 1; }
+static int SDL_GL_MakeCurrent(SDL_Window * window, void * context) { return 0; }
+static void * SDL_GL_GetCurrentContext(void) { return 0; }
+`);
+  await writeFile(path.join(directory, 'lvgl.h'), `
+#pragma once
+#include <stdio.h>
+#include <string.h>
+typedef struct { int id; } lv_obj_t;
+typedef int lv_display_t, lv_indev_t, lv_group_t, lv_event_t;
+enum { LV_EVENT_REFR_START, LV_EVENT_FLUSH_START, LV_EVENT_FLUSH_FINISH };
+static int device;
+static lv_obj_t screen = {0};
+static void lv_init(void) {}
+static void lv_timer_handler(void) {}
+static lv_display_t * lv_sdl_window_create(int w, int h) { printf("window:%dx%d\\n", w, h); return &device; }
+static void lv_display_add_event_cb(lv_display_t * d, void (*cb)(lv_event_t *), int code, void * user) {}
+static SDL_Window * lv_sdl_window_get_window(lv_display_t * display) { return 0; }
+static lv_group_t * lv_group_create(void) { return &device; }
+static void lv_group_set_default(lv_group_t * group) {}
+static void lv_indev_set_group(lv_indev_t * indev, lv_group_t * group) {}
+static lv_indev_t * lv_sdl_mouse_create(void) { return &device; }
+static lv_indev_t * lv_sdl_mousewheel_create(void) { return &device; }
+static lv_indev_t * lv_sdl_keyboard_create(void) { return &device; }
+static lv_obj_t * lv_screen_active(void) { return &screen; }
+static void lv_screen_load(lv_obj_t * s) {}
+`);
+  await writeFile(path.join(directory, 'test_ui.h'), `
+#define TEST_UI_TARGET_SMALL (1 << 1)
+#define TEST_UI_TARGET_LARGE (1 << 2)
+static void test_ui_set_target(unsigned target) { printf("target:%u\\n", target); }
+static void test_ui_init(const char * assets) { puts("init"); }
+void lvgl_go_gl_strings_per_context(void) {}
+int lvgl_go_requested_target(const char * names) {
+  if(strcmp(names, "[\\"small\\",\\"large\\"]")) return -2;
+  return TEST_REQUESTED;
+}
+void lvgl_go_screens_update(void) {}
+void lvgl_go_display_init(lv_display_t * display) {}
+void lvgl_go_memory_baseline(void) {}
+`);
+  await writeFile(path.join(directory, 'targets.h'), `
+#define LVGL_GO_SET_TARGET test_ui_set_target
+static const lvgl_go_target_t lvgl_go_targets[] = {
+    { "small", 480, 320, TEST_UI_TARGET_SMALL },
+    { "large", 800, 480, TEST_UI_TARGET_LARGE },
+};
+static const int lvgl_go_target_count = 2;
+static const char lvgl_go_target_names[] = "[\\"small\\",\\"large\\"]";
+`);
+  const variants = [
+    // The page asks for the second target: it is selected before init, at its size.
+    { defines: ['TEST_REQUESTED=1', 'UI_WIDTH=480', 'UI_HEIGHT=320'], expected: 'target:4\nwindow:800x480\ninit\n' },
+    // No request: the target with the build's display size.
+    { defines: ['TEST_REQUESTED=-1', 'UI_WIDTH=800', 'UI_HEIGHT=480'], expected: 'target:4\nwindow:800x480\ninit\n' },
+    // A configured size that matches no target keeps every target selected.
+    { defines: ['TEST_REQUESTED=-1', 'UI_WIDTH=640', 'UI_HEIGHT=360'], expected: 'window:640x360\ninit\n' },
+    // Without a registry the runtime never selects a target.
+    { defines: ['TEST_REQUESTED=1', 'UI_WIDTH=480', 'UI_HEIGHT=320'], registry: false, expected: 'window:480x320\ninit\n' }
+  ];
+  for (const [index, variant] of variants.entries()) {
+    const binary = path.join(directory, 'target-' + index);
+    await run('cc', [path.join(__dirname, '..', 'runtime', 'main.c'), '-I', directory,
+      '-DUI_HEADER="test_ui.h"', '-DUI_INIT=test_ui_init', '-DUI_ASSET_PATH=""',
+      ...(variant.registry === false ? [] : ['-DUI_TARGET_REGISTRY="targets.h"']),
+      ...variant.defines.map(value => '-D' + value), '-o', binary]);
+    assert.equal((await run(binary)).stdout, variant.expected);
+  }
+});
+
 test('C screen switching preserves permanent/borrowed screens and releases temporary screens safely', async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'lvgl-go-switching-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

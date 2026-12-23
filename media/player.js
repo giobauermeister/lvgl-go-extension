@@ -109,7 +109,8 @@
     }, true);
     env.addEventListener('unhandledrejection', event => log('error', [event.reason || 'Unhandled runtime promise rejection']));
     const stopTracking = trackDownloads(env, report);
-    const hardware = env.LVGLGoHardware?.install(module, canvas, env, { key: send, baseUrl: options.baseUrl, changed: state => {
+    const hardware = env.LVGLGoHardware?.install(module, canvas, env, { key: send, baseUrl: options.baseUrl,
+      restarting: display => { ready = false; stopMemory(); report({ type: 'lvgl-go-restarting', display }); }, changed: state => {
       fit();
       if (ready) report({ type: 'lvgl-go-display', ...state });
     } });
